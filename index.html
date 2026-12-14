@@ -64,6 +64,7 @@ main{padding:14px}
 .item .play span{width:54px;height:54px;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center;font-size:22px;color:#fff}
 .item .meta{position:absolute;bottom:0;left:0;right:0;padding:16px 8px 6px;background:linear-gradient(transparent,rgba(0,0,0,.75));font-size:11.5px;color:#ddd;opacity:0;transition:opacity .15s;display:flex;justify-content:space-between}
 .item:hover .meta{opacity:1}
+.item .meta .mt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:6px}
 .empty{color:var(--dim);text-align:center;padding:70px 20px;max-width:560px;margin:0 auto}
 .empty h2{color:var(--text);margin:0 0 8px}
 kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-size:12px}
@@ -94,6 +95,8 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
     <div class="seg" id="svcSeg">
       <button data-svc="imgur">Imgur</button>
       <button data-svc="streamable">Streamable</button>
+      <button data-svc="wikimedia" title="Random files from Wikimedia Commons: photos, maps, scans, historic images">Wikimedia</button>
+      <button data-svc="met" title="Random artworks from the Metropolitan Museum of Art">The Met</button>
       <button data-svc="favs">★ Favorites</button>
     </div>
     <span class="ctl" title="How many to find per click">Count <input type="number" id="count" min="1" max="500"></span>
@@ -147,7 +150,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
   <div id="grid"></div>
   <div class="empty" id="empty">
     <h2>Press Load or hit <kbd>Enter</kbd></h2>
-    <p>This page guesses random Imgur image codes and Streamable video codes and shows the ones that exist. Click anything to open it full size. In the viewer, use <kbd>←</kbd> <kbd>→</kbd> to move, <kbd>F</kbd> to favorite, <kbd>D</kbd> to download, <kbd>C</kbd> to copy the link and <kbd>Esc</kbd> to close.</p>
+    <p>This page pulls random images from Imgur, Wikimedia Commons and The Met museum, plus random Streamable videos. Click anything to open it full size. In the viewer, use <kbd>←</kbd> <kbd>→</kbd> to move, <kbd>F</kbd> to favorite, <kbd>D</kbd> to download, <kbd>C</kbd> to copy the link and <kbd>Esc</kbd> to close.</p>
     <p style="color:var(--warn)">Heads up: Imgur is random user content, so NSFW images will show up. Use the filter if that matters.</p>
   </div>
   <div id="sentinel"></div>
@@ -184,14 +187,15 @@ const S = Object.assign({}, DEFAULTS, store.get('settings', {}));
 const saveSettings = () => store.set('settings', S);
 
 const MAX_SEEN = 150000;
-const seen = { imgur: new Set(store.get('seen.imgur', [])), streamable: new Set(store.get('seen.streamable', [])) };
+const SVCS = ['imgur', 'streamable', 'wikimedia', 'met'];
+const seen = Object.fromEntries(SVCS.map(k => [k, new Set(store.get('seen.' + k, []))]));
 let seenDirty = false;
 function markSeen(svc, id) { seen[svc].add(id); seenDirty = true; }
 setInterval(flushSeen, 4000);
 addEventListener('beforeunload', flushSeen);
 function flushSeen() {
   if (!seenDirty) return; seenDirty = false;
-  for (const svc of ['imgur', 'streamable']) {
+  for (const svc of SVCS) {
     let arr = [...seen[svc]];
     if (arr.length > MAX_SEEN) { arr = arr.slice(arr.length - MAX_SEEN); seen[svc] = new Set(arr); }
     store.set('seen.' + svc, arr);
@@ -203,7 +207,7 @@ const favKey = it => it.svc + ':' + it.id;
 const isFav = it => favs.some(f => favKey(f) === favKey(it));
 function toggleFav(it) {
   if (isFav(it)) favs = favs.filter(f => favKey(f) !== favKey(it));
-  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, w: it.w, h: it.h, type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
+  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, w: it.w, h: it.h, src: it.svc === 'imgur' ? null : it.src, full: it.full || null, title: it.title || '', type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
   store.set('favs', favs);
   document.querySelectorAll(`.item[data-key="${favKey(it)}"] .favb`).forEach(b => { b.classList.toggle('fav', isFav(it)); b.textContent = isFav(it) ? '★' : '☆'; });
   toast(isFav(it) ? 'Added to favorites' : 'Removed from favorites');
@@ -229,7 +233,8 @@ function newId(svc) {
     if (svc === 'imgur') {
       const len = S.imgurLen === 'mix' ? (Math.random() < 0.9 ? 5 : 7) : +S.imgurLen;
       id = randomCode(ALNUM, len);
-    } else id = randomCode(LOWER, +S.strLen);
+    } else if (svc === 'met') id = String(1 + Math.floor(Math.random() * 900000));
+    else id = randomCode(LOWER, +S.strLen);
     if (!seen[svc].has(id)) return id;
   }
   return null;
@@ -285,6 +290,44 @@ async function probeStreamable(id) {
     duration: f.duration, size: f.size, title: j.title || '', link: `https://streamable.com/${id}`, direct: `https://streamable.com/${id}`, ext: 'mp4' };
 }
 
+// Wikimedia Commons: the API hands out random files 20 at a time; buffer them.
+const WIKI_API = 'https://commons.wikimedia.org/w/api.php?action=query&generator=random&grnnamespace=6&grnlimit=20&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=600&format=json&origin=*';
+let wikiBuf = [], wikiFill = null;
+async function fetchWiki() {
+  const r = await fetch(WIKI_API);
+  if (r.status === 429) throw new RateLimited();
+  if (!r.ok) return;
+  const j = await r.json();
+  for (const pg of Object.values((j.query && j.query.pages) || {})) {
+    const ii = pg.imageinfo && pg.imageinfo[0];
+    if (!ii || !/^image\//.test(ii.mime) || !ii.thumburl) { wikiBuf.push(null); continue; }
+    const web = /^image\/(jpeg|png|gif|webp)$/.test(ii.mime);
+    const full = ii.width > 1600 ? ii.thumburl.replace(/\/\d+px-/, '/1600px-') : (web ? ii.url : ii.thumburl);
+    wikiBuf.push({ svc: 'wikimedia', id: String(pg.pageid), src: ii.thumburl, full, w: ii.width, h: ii.height, size: ii.size,
+      ext: (ii.url.split('.').pop() || 'jpg').toLowerCase(), type: ii.mime === 'image/gif' ? 'gif' : 'image',
+      title: pg.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' '), link: ii.descriptionurl, direct: ii.url });
+  }
+}
+async function probeWikimedia() {
+  if (!wikiBuf.length) { wikiFill = wikiFill || fetchWiki().finally(() => { wikiFill = null; }); await wikiFill; }
+  return wikiBuf.length ? wikiBuf.shift() : null;
+}
+
+// The Met: guess a random object number, keep it if it has a public-domain image.
+async function probeMet(id) {
+  let r;
+  try { r = await fetch(`https://collectionapi.metmuseum.org/public/collection/v1/objects/${id}`); } catch { return null; }
+  if (r.status === 429 || r.status === 403) throw new RateLimited();
+  if (!r.ok) return null;
+  let j; try { j = await r.json(); } catch { return null; }
+  if (!j || !j.primaryImageSmall) return null;
+  const d = await imgDims(j.primaryImageSmall);
+  if (!d) return null;
+  const who = j.artistDisplayName || j.culture || j.department || '';
+  return { svc: 'met', id: String(id), src: j.primaryImageSmall, full: j.primaryImage || j.primaryImageSmall, w: d.w, h: d.h, ext: 'jpg', type: 'image',
+    title: [j.title, who, j.objectDate].filter(Boolean).join(' · '), link: j.objectURL || `https://www.metmuseum.org/art/collection/search/${id}`, direct: j.primaryImage || j.primaryImageSmall };
+}
+
 // ---------- run loop ----------
 function needMore() { return stats.shown + pendingClassify < target; }
 function start(add) {
@@ -297,7 +340,7 @@ function start(add) {
 function stop() { running = false; runId++; target = stats.shown; pendingClassify = 0; renderControls(); setStatus(''); }
 function pump() {
   if (!running) return;
-  const conc = S.svc === 'streamable' ? Math.min(S.conc, 5) : S.conc;
+  const conc = { streamable: Math.min(S.conc, 5), wikimedia: 2, met: Math.min(S.conc, 6) }[S.svc] || S.conc;
   while (active < conc && needMore()) loop(runId);
   if (active === 0 && pendingClassify === 0 && !needMore()) { running = false; renderControls(); setStatus(''); setTimeout(checkInfinite, 300); }
 }
@@ -312,18 +355,21 @@ async function loop(myRun) {
       }
       const wait = backoffUntil - Date.now();
       if (wait > 0) { setStatus(`Rate-limited: waiting ${Math.ceil(wait / 1000)}s…`); await sleep(Math.min(wait, 1000)); continue; }
-      const id = newId(svc);
-      if (!id) { setStatus('You have checked almost every code of this length. Try another length.'); stop(); break; }
+      let id = svc === 'wikimedia' ? null : newId(svc);
+      if (svc !== 'wikimedia' && !id) { setStatus('You have checked almost every code of this length. Try another length.'); stop(); break; }
       stats.checked++;
       let res;
-      try { res = svc === 'imgur' ? await probeImgur(id) : await probeStreamable(id); }
+      try {
+        if (svc === 'wikimedia') { res = await probeWikimedia(); if (res) { id = res.id; if (seen.wikimedia.has(id)) res = null; } }
+        else res = svc === 'imgur' ? await probeImgur(id) : svc === 'met' ? await probeMet(id) : await probeStreamable(id);
+      }
       catch (e) {
         if (e instanceof RateLimited) { stats.checked--; backoffUntil = Date.now() + backoff; backoff = Math.min(backoff * 2, 60000); continue; }
         res = null;
       }
       backoff = Math.max(1000, backoff * 0.9);
       if (myRun !== runId) { if (res && res.blob) URL.revokeObjectURL(res.src); break; }
-      markSeen(svc, id);
+      if (id) markSeen(svc, id);
       if (!res) { renderStats(); continue; }
       stats.found++;
       if (!passesBasic(res)) { stats.filtered++; if (res.blob) URL.revokeObjectURL(res.src); renderStats(); continue; }
@@ -334,7 +380,7 @@ async function loop(myRun) {
   } finally { active--; pump(); }
 }
 function passesBasic(it) {
-  if (it.svc !== 'imgur') return true;
+  if (it.svc !== 'imgur' && it.svc !== 'wikimedia') return true;
   if (S.kind === 'still' && it.type === 'gif') return false;
   if (S.kind === 'gif' && it.type !== 'gif') return false;
   if (S.minSide && Math.min(it.w, it.h) < S.minSide) return false;
@@ -400,14 +446,15 @@ function makeTile(it) {
   const badges = [];
   if (it.type === 'gif') badges.push('<span class="b">GIF</span>');
   if (it.type === 'video') badges.push(`<span class="b">▶ ${fmtDur(it.duration)}</span>`);
-  if (it.svc === 'imgur' && it.w) badges.push(`<span class="b">${it.w}×${it.h}</span>`);
+  if ((it.svc === 'imgur' || it.svc === 'wikimedia') && it.w) badges.push(`<span class="b">${it.w}×${it.h}</span>`);
   let media;
   if (it.type === 'video') media = it.thumb ? `<img loading="lazy" src="${it.thumb}" alt="">` : `<video src="${it.video}#t=0.5" muted preload="metadata"></video>`;
   else media = `<img loading="lazy" src="${it.src || it.direct}" alt="">`;
   el.innerHTML = `${media}${it.type === 'video' ? '<div class="play"><span>▶</span></div>' : ''}
     <div class="badges">${badges.join('')}</div>
     <div class="acts"><button class="ib favb ${isFav(it) ? 'fav' : ''}" title="Favorite">${isFav(it) ? '★' : '☆'}</button><button class="ib openb" title="Open on site">↗</button></div>
-    <div class="meta"><span>${it.id}</span><span>${fmtSize(it.size)}</span></div>`;
+    <div class="meta"><span class="mt"></span><span>${fmtSize(it.size)}</span></div>`;
+  el.querySelector('.mt').textContent = it.title || it.id;
   const img = el.querySelector('img');
   if (img && it.type === 'video') img.onerror = () => { img.replaceWith(Object.assign(document.createElement('video'), { src: it.video + '#t=0.5', muted: true, preload: 'metadata' })); };
   el.addEventListener('click', e => {
@@ -439,7 +486,7 @@ function renderFavs() {
   $('#empty').style.display = 'none';
   if (!favs.length) { grid.innerHTML = '<div class="empty" style="flex:1"><h2>No favorites yet</h2><p>Press ☆ on anything, or <kbd>F</kbd> in the viewer.</p></div>'; return; }
   for (const f of favs) {
-    const it = Object.assign({}, f, { src: f.svc === 'imgur' ? f.direct : null });
+    const it = Object.assign({}, f, { src: f.svc === 'imgur' ? f.direct : f.src });
     items.push(it); it.idx = items.length - 1; stats.shown++;
     it.el = makeTile(it); place(it.el, it);
   }
@@ -476,7 +523,7 @@ function renderControls() {
   $('#clear').style.display = favMode ? 'none' : '';
 }
 function renderHist() {
-  $('#histInfo').textContent = `${seen.imgur.size.toLocaleString()} Imgur and ${seen.streamable.size.toLocaleString()} Streamable codes remembered · ${favs.length} favorites`;
+  $('#histInfo').textContent = `Remembered: ${seen.imgur.size.toLocaleString()} Imgur, ${seen.streamable.size.toLocaleString()} Streamable, ${seen.wikimedia.size.toLocaleString()} Wikimedia, ${seen.met.size.toLocaleString()} Met · ${favs.length} favorites`;
 }
 
 // ---------- NSFW model (lazy, runs in a background worker) ----------
@@ -538,7 +585,7 @@ async function openLb(i) {
     if (!src) { box.textContent = 'Loading…'; const fresh = await probeStreamable(it.id).catch(() => null); if (lbIndex !== i) return; src = fresh && fresh.video; box.textContent = ''; if (!src) { box.textContent = 'This video is no longer available.'; } }
     if (src) { const v = document.createElement('video'); v.src = src; v.controls = true; v.autoplay = true; v.loop = true; v.playsInline = true; box.appendChild(v); }
   } else {
-    const img = document.createElement('img'); img.src = it.src || it.direct; box.appendChild(img);
+    const img = document.createElement('img'); img.src = it.full || it.src || it.direct; box.appendChild(img);
   }
   $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') + (it.nsfw != null ? ` · NSFW ${Math.round(it.nsfw * 100)}%` : '') + (it.title ? ` · ${it.title}` : '');
   syncLbFav();
@@ -562,7 +609,7 @@ async function download(it) {
   } catch { window.open(it.type === 'video' ? it.video : it.direct, '_blank', 'noopener'); }
 }
 function copy(it) {
-  const text = it.svc === 'imgur' ? it.direct : it.link;
+  const text = it.svc === 'imgur' ? it.direct : it.link;  // page link for Streamable/Wikimedia/Met
   (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied ' + text), () => { prompt('Copy link:', text); });
 }
 $('#lbClose').onclick = closeLb;
@@ -614,7 +661,7 @@ $('#go').onclick = () => running ? stop() : start(S.count);
 $('#more').onclick = () => start(S.count);
 $('#clear').onclick = clearGrid;
 $('#settingsBtn').onclick = () => { $('#settings').classList.toggle('open'); renderHist(); };
-$('#clearHist').onclick = () => { if (!confirm('Forget all remembered codes? You may see repeats afterwards. Favorites are kept.')) return; seen.imgur.clear(); seen.streamable.clear(); seenDirty = true; flushSeen(); toast('History cleared'); };
+$('#clearHist').onclick = () => { if (!confirm('Forget all remembered codes? You may see repeats afterwards. Favorites are kept.')) return; SVCS.forEach(k => seen[k].clear()); seenDirty = true; flushSeen(); toast('History cleared'); };
 $('#exportFavs').onclick = () => {
   const lines = favs.map(f => f.svc === 'imgur' ? f.direct : f.link).join('\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines], { type: 'text/plain' })); a.download = 'favorites.txt'; a.click();
