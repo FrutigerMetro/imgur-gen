@@ -45,10 +45,12 @@ header{position:sticky;top:0;z-index:20;background:rgba(15,17,21,.92);backdrop-f
 .help{color:var(--dim);font-size:12px;margin:6px 0 0}
 .pill{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;background:var(--panel);border:1px solid var(--line)}
 main{padding:14px}
-#grid{columns:var(--cols,5) 220px;column-gap:10px}
-.item{break-inside:avoid;margin:0 0 10px;position:relative;border-radius:var(--radius);overflow:hidden;background:var(--panel);cursor:zoom-in;animation:pop .25s ease}
+#grid{display:flex;gap:10px;align-items:flex-start}
+.col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:10px}
+.item{margin:0;position:relative;border-radius:var(--radius);overflow:hidden;background:var(--panel);cursor:zoom-in;animation:pop .25s ease}
 @keyframes pop{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
 .item img,.item video{display:block;width:100%;height:auto;min-height:60px}
+.item.sized img,.item.sized video{height:100%;min-height:0;object-fit:cover}
 .item .badges{position:absolute;top:6px;left:6px;display:flex;gap:4px;flex-wrap:wrap}
 .b{font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:5px;background:rgba(0,0,0,.65);color:#fff;letter-spacing:.03em}
 .b.nsfw{background:rgba(240,80,110,.85)}.b.sfw{background:rgba(62,207,142,.8);color:#05220f}
@@ -82,7 +84,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
 #top{position:fixed;right:14px;bottom:14px;z-index:15;display:none}
 .prog{height:3px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:6px}
 .prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
-@media (max-width:640px){.brand{width:100%}#lbStage{padding:0 4px 10px}.nav{display:none}#grid{columns:2 140px}}
+@media (max-width:640px){.brand{width:100%}#lbStage{padding:0 4px 10px}.nav{display:none}}
 </style>
 </head>
 <body>
@@ -201,7 +203,7 @@ const favKey = it => it.svc + ':' + it.id;
 const isFav = it => favs.some(f => favKey(f) === favKey(it));
 function toggleFav(it) {
   if (isFav(it)) favs = favs.filter(f => favKey(f) !== favKey(it));
-  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
+  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, w: it.w, h: it.h, type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
   store.set('favs', favs);
   document.querySelectorAll(`.item[data-key="${favKey(it)}"] .favb`).forEach(b => { b.classList.toggle('fav', isFav(it)); b.textContent = isFav(it) ? '★' : '☆'; });
   toast(isFav(it) ? 'Added to favorites' : 'Removed from favorites');
@@ -359,6 +361,26 @@ function accept(it, myRun) {
 
 // ---------- rendering ----------
 const grid = $('#grid');
+// Masonry: each tile goes to the bottom of the shortest column and never moves after that.
+let colEls = [], colH = [];
+function colCount() { const w = grid.clientWidth || innerWidth; return Math.max(1, Math.min(S.cols, Math.floor((w + 10) / 150))); }
+function ratioOf(it) { return it.w && it.h ? Math.min(it.h / it.w, 2.5) : 1; } // very tall images are cropped in the grid, full in the viewer
+function buildCols() {
+  grid.innerHTML = ''; colEls = []; colH = [];
+  for (let i = 0; i < colCount(); i++) { const c = document.createElement('div'); c.className = 'col'; grid.appendChild(c); colEls.push(c); colH.push(0); }
+}
+function place(el, it) {
+  if (!colEls.length || !colEls[0].isConnected) buildCols();
+  let k = 0; for (let i = 1; i < colH.length; i++) if (colH[i] < colH[k] - 0.01) k = i;
+  colEls[k].appendChild(el); colH[k] += ratioOf(it) + 0.05;
+}
+function relayout() {
+  if (colCount() === colEls.length && colEls.length && colEls[0].isConnected) return;
+  const tiles = items.map(it => it.el).filter(Boolean);
+  if (!tiles.length) return;
+  buildCols(); items.forEach(it => it.el && place(it.el, it));
+}
+let rzT; addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(relayout, 150); });
 function fmtSize(b) { if (!b) return ''; return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB'; }
 function fmtDur(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function show(it) {
@@ -366,13 +388,14 @@ function show(it) {
   stats.shown++;
   items.push(it); it.idx = items.length - 1;
   const el = makeTile(it);
-  grid.appendChild(el);
+  it.el = el; place(el, it);
   $('#empty').style.display = 'none';
   return el;
 }
 function makeTile(it) {
   const el = document.createElement('div');
-  el.className = 'item' + (it.pendingBlur ? ' blur' : '');
+  el.className = 'item' + (it.pendingBlur ? ' blur' : '') + (it.w && it.h ? ' sized' : '');
+  if (it.w && it.h) el.style.aspectRatio = `1 / ${ratioOf(it)}`;
   el.dataset.key = favKey(it);
   const badges = [];
   if (it.type === 'gif') badges.push('<span class="b">GIF</span>');
@@ -406,7 +429,7 @@ function addScoreBadge(el, p) {
 function clearGrid() {
   stop();
   for (const it of items) if (it.blob) URL.revokeObjectURL(it.src);
-  items = []; grid.innerHTML = ''; target = 0;
+  items = []; buildCols(); target = 0;
   Object.assign(stats, { checked: 0, found: 0, shown: 0, filtered: 0, t0: 0 });
   $('#empty').style.display = S.svc === 'favs' ? 'none' : '';
   renderStats();
@@ -414,11 +437,11 @@ function clearGrid() {
 function renderFavs() {
   clearGrid();
   $('#empty').style.display = 'none';
-  if (!favs.length) { grid.innerHTML = '<div class="empty" style="column-span:all"><h2>No favorites yet</h2><p>Press ☆ on anything, or <kbd>F</kbd> in the viewer.</p></div>'; return; }
+  if (!favs.length) { grid.innerHTML = '<div class="empty" style="flex:1"><h2>No favorites yet</h2><p>Press ☆ on anything, or <kbd>F</kbd> in the viewer.</p></div>'; return; }
   for (const f of favs) {
     const it = Object.assign({}, f, { src: f.svc === 'imgur' ? f.direct : null });
     items.push(it); it.idx = items.length - 1; stats.shown++;
-    grid.appendChild(makeTile(it));
+    it.el = makeTile(it); place(it.el, it);
   }
   renderStats();
 }
@@ -576,8 +599,8 @@ bindSel('#infinite', 'infinite', renderControls);
 bindSel('#imgurLen', 'imgurLen');
 bindSel('#strLen', 'strLen');
 bindSel('#kind', 'kind');
-const cols = $('#cols'); cols.value = S.cols; document.documentElement.style.setProperty('--cols', S.cols);
-cols.oninput = () => { S.cols = +cols.value; document.documentElement.style.setProperty('--cols', S.cols); saveSettings(); };
+const cols = $('#cols'); cols.value = S.cols;
+cols.oninput = () => { S.cols = +cols.value; saveSettings(); relayout(); };
 const conf = $('#conf'); conf.value = S.conf; $('#confVal').textContent = Math.round(S.conf * 100) + '%';
 conf.oninput = () => { S.conf = +conf.value; $('#confVal').textContent = Math.round(S.conf * 100) + '%'; saveSettings(); };
 
