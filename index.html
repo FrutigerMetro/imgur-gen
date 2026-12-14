@@ -302,7 +302,8 @@ async function fetchWiki() {
     const ii = pg.imageinfo && pg.imageinfo[0];
     if (!ii || !/^image\//.test(ii.mime) || !ii.thumburl) { wikiBuf.push(null); continue; }
     const web = /^image\/(jpeg|png|gif|webp)$/.test(ii.mime);
-    const full = ii.width > 1600 ? ii.thumburl.replace(/\/\d+px-/, '/1600px-') : (web ? ii.url : ii.thumburl);
+    // Wikimedia only serves resized copies at standard widths (…960, 1280, 1920, 3840).
+    const full = ii.width > 1920 ? ii.thumburl.replace(/\/\d+px-/, '/1920px-') : web ? ii.url : ii.width > 1280 ? ii.thumburl.replace(/\/\d+px-/, '/1280px-') : ii.thumburl;
     wikiBuf.push({ svc: 'wikimedia', id: String(pg.pageid), src: ii.thumburl, full, w: ii.width, h: ii.height, size: ii.size,
       ext: (ii.url.split('.').pop() || 'jpg').toLowerCase(), type: ii.mime === 'image/gif' ? 'gif' : 'image',
       title: pg.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' '), link: ii.descriptionurl, direct: ii.url });
