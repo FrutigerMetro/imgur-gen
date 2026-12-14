@@ -1,31 +1,25 @@
-# Media random generator
-This is a simple JS script that can efficiently retrieve a random image from Imgur (up to 500) or random Streamable videos (up to 5), using IndexedDB to avoid displaying duplicates. Later I added a ViT classifier model to test a NSFW filter in browser.\
-You can test it here: [https://adamcodd.github.io/media-random-generator](https://adamcodd.github.io/media-random-generator/)
+# imgur-gen
 
-**[31/08]** I’ve added a confidence cutoff. This will help you better understand the false positives and false negatives you might encounter at different cutoff values when working with real-world images.
+A random Imgur image and Streamable video finder. It's a rewrite of [media-random-generator](https://github.com/adamcodd/media-random-generator) by AdamCodd.
 
-## WebGPU Support
-I added a new experimental webGPU support (fallback to WASM if it's not supported). It's way faster than WASM, but might take a little while to load depending on your network.
+Everything is in one file, `index.html`. Double-click it to open it in Chrome or Edge, then press **Load** (or Enter). It needs no server, no build step and no install.
 
-As of December 2024, global WebGPU support is around 72% (according to [caniuse.com](https://caniuse.com/webgpu)), meaning some users may not be able to use the WebGPU API. You may need to enable it using a feature flag:
-* Firefox: with the dom.webgpu.enabled flag ([see here](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Experimental_features#:~:text=tested%20by%20Firefox.-,WebGPU%20API,-The%20WebGPU%20API)).
-* Safari: with the WebGPU feature flag ([see here](https://webkit.org/blog/14879/webgpu-now-available-for-testing-in-safari-technology-preview/)).
-* Older Chromium browsers (on Windows, macOS, Linux): with the enable-unsafe-webgpu flag ([see here](https://developer.chrome.com/docs/web-platform/webgpu/troubleshooting-tips)).
+## Changes from the original
 
-## Imgur generator
-Click on the image to view the full size version.\
-<b>Warning</b>: Some images might be NSFW. All content displayed here belongs to its respective authors.
-### Image classification
-Thanks to [Transformer.js](https://github.com/xenova/transformers.js), using only vanilla JavaScript, I'm able to run my quantized ONNX [image classification model](https://huggingface.co/AdamCodd/vit-base-nsfw-detector) directly in the browser. Although it's a bit slow, and there are some false positives/negatives due to the quantization, it works effectively. 
+- **Streamable works now.** The original guessed 6-character codes, which almost never exist. This version guesses 4-character codes (about a 15% hit rate) and plays the videos in a normal player.
+- **Faster Imgur.** It checks many codes at once (parallel checks are adjustable) and skips the Imgur "removed" placeholder.
+- **No repeats.** Every code it checks is saved, so you don't see the same image twice. The original never actually saved this history.
+- **Viewer.** Use ← → to move, F to favorite, D to download, C to copy the link, O to open it on the site and Esc to close.
+- **Favorites tab**, with export to a text file.
+- **Filters**: stills or GIFs only, and a minimum size to skip tiny images. Infinite scroll and rate-limit backoff are built in.
+- **NSFW filter** (optional). The options are SFW only, NSFW only, or show everything but blur NSFW. It uses the [AdamCodd/vit-base-nsfw-detector](https://huggingface.co/AdamCodd/vit-base-nsfw-detector) model, which downloads once (about 90 MB) the first time you turn the filter on. The "confidence" slider replaces the old 0.75 box: it's how sure the model must be before an image counts as SFW or NSFW.
 
-You can select SFW/NSFW to display only those types of images from random Imgur selections. However, don't try more than 10 images at once or it'll take forever.
+## If nothing loads when opened as a file
 
-Because of the ES6 modules, if you want to run the script locally you'll need a server environment (npm/python HTTP server). The easiest way if you have python 3.x installed:
+Some browsers block a page opened as a file from downloading other sites' images. If that happens, the page switches to a basic mode where the NSFW filter is off. To get the full version back, run a tiny local server from this folder:
+
 ```
-cd media-random-generator
 python -m http.server 8000 --bind 127.0.0.1
 ```
-Then open `http://127.0.0.1:8000` in your browser.
 
-## Streamable generator
-Once you click on "reload," wait for a moment until you receive a functional URL; it will open a streamable stream in an iframe.
+Then open http://127.0.0.1:8000. Press Ctrl+C in that terminal to stop the server.

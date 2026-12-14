@@ -1,30 +1,632 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>Media Generator</title>
-    <link rel="stylesheet" href="style.css">
-    <link rel="shortcut icon" type="image/x-icon" href="favicon.ico">
-    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <script type="module" src="script.js" defer></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Random Media Generator</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
+<style>
+:root{
+  --bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--text:#e7e9ee;--dim:#8b93a4;
+  --accent:#4f8cff;--accent2:#3a6fd8;--good:#3ecf8e;--warn:#f5a524;--bad:#f0506e;--radius:10px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+button,select,input{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:20;background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px}
+.brand{font-weight:700;font-size:16px;margin-right:6px;white-space:nowrap}
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:none;border:0;padding:7px 12px;cursor:pointer;color:var(--dim)}
+.seg button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.ctl{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px;color:var(--dim)}
+.ctl input[type=number]{width:58px;background:transparent;border:0;outline:0;color:var(--text)}
+.ctl select{background:transparent;border:0;outline:0;color:var(--text);cursor:pointer}
+.ctl select option{background:var(--panel)}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+.btn:hover{border-color:#3a4150}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover{background:var(--accent2)}
+.btn.stop{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:600}
+.btn:disabled{opacity:.5;cursor:default}
+.spacer{flex:1}
+.stats{display:flex;gap:14px;flex-wrap:wrap;padding:0 14px 8px;color:var(--dim);font-size:12.5px}
+.stats b{color:var(--text);font-weight:600}
+.status{color:var(--warn)}
+#settings{display:none;padding:12px 14px;border-top:1px solid var(--line);background:var(--panel)}
+#settings.open{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:var(--radius);padding:12px}
+.card h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0}
+.row label{color:var(--text)}
+.row input[type=number],.row select{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 6px;width:110px}
+.row select{width:165px}
+.row input[type=range]{width:140px}
+.help{color:var(--dim);font-size:12px;margin:6px 0 0}
+.pill{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;background:var(--panel);border:1px solid var(--line)}
+main{padding:14px}
+#grid{columns:var(--cols,5) 220px;column-gap:10px}
+.item{break-inside:avoid;margin:0 0 10px;position:relative;border-radius:var(--radius);overflow:hidden;background:var(--panel);cursor:zoom-in;animation:pop .25s ease}
+@keyframes pop{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
+.item img,.item video{display:block;width:100%;height:auto;min-height:60px}
+.item .badges{position:absolute;top:6px;left:6px;display:flex;gap:4px;flex-wrap:wrap}
+.b{font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:5px;background:rgba(0,0,0,.65);color:#fff;letter-spacing:.03em}
+.b.nsfw{background:rgba(240,80,110,.85)}.b.sfw{background:rgba(62,207,142,.8);color:#05220f}
+.item .acts{position:absolute;top:6px;right:6px;display:flex;gap:4px;opacity:0;transition:opacity .15s}
+.item:hover .acts{opacity:1}
+.ib{width:28px;height:28px;border-radius:6px;border:0;background:rgba(0,0,0,.65);color:#fff;cursor:pointer;display:grid;place-items:center;font-size:14px}
+.ib:hover{background:rgba(0,0,0,.85)}.ib.fav{color:#ffd54a}
+.item.blur img,.item.blur video{filter:blur(28px) brightness(.7);transform:scale(1.1)}
+.item.blur::after{content:"Hidden: tap to reveal";position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-weight:600;text-shadow:0 1px 4px #000;pointer-events:none}
+.item .play{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.item .play span{width:54px;height:54px;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center;font-size:22px;color:#fff}
+.item .meta{position:absolute;bottom:0;left:0;right:0;padding:16px 8px 6px;background:linear-gradient(transparent,rgba(0,0,0,.75));font-size:11.5px;color:#ddd;opacity:0;transition:opacity .15s;display:flex;justify-content:space-between}
+.item:hover .meta{opacity:1}
+.empty{color:var(--dim);text-align:center;padding:70px 20px;max-width:560px;margin:0 auto}
+.empty h2{color:var(--text);margin:0 0 8px}
+kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-size:12px}
+#sentinel{height:1px}
+#more{display:none;margin:10px auto 30px}
+/* lightbox */
+#lb{position:fixed;inset:0;z-index:50;background:rgba(5,6,8,.94);display:none;flex-direction:column}
+#lb.open{display:flex}
+#lbTop{display:flex;align-items:center;gap:8px;padding:10px 14px;color:var(--dim)}
+#lbTop .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lbStage{flex:1;display:grid;place-items:center;position:relative;min-height:0;padding:0 60px 14px}
+#lbStage img,#lbStage video{max-width:100%;max-height:calc(100vh - 80px);object-fit:contain;border-radius:6px}
+.nav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:64px;border:0;border-radius:8px;background:rgba(255,255,255,.06);color:#fff;font-size:24px;cursor:pointer}
+.nav:hover{background:rgba(255,255,255,.14)}
+#lbPrev{left:8px}#lbNext{right:8px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--panel2);border:1px solid var(--line);padding:8px 14px;border-radius:8px;opacity:0;transition:.2s;z-index:60;pointer-events:none}
+#toast.show{opacity:1;transform:translateX(-50%)}
+#top{position:fixed;right:14px;bottom:14px;z-index:15;display:none}
+.prog{height:3px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:6px}
+.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+@media (max-width:640px){.brand{width:100%}#lbStage{padding:0 4px 10px}.nav{display:none}#grid{columns:2 140px}}
+</style>
 </head>
 <body>
-    <div id="header-container">
-        <h1>Random Media Generator</h1>
-        <select id="serviceSelector">
-            <option value="imgur">Imgur</option>
-            <option value="streamable">Streamable</option>
-        </select>
-		<select id="classificationSelector">
-            <option value="All">ALL</option>
-            <option value="Sfw">SFW</option>
-			<option value="Nsfw">NSFW</option>
-        </select>
-		<input type="number" id="confidenceCutoffNumber" min="0" max="1" step="0.01" value="0.75" title="Confidence cutoff">
-        <button id="load">LOAD</button>
-        <input id="setnumber" type="number" value="1" min="1" max="100">
+<header>
+  <div class="bar">
+    <span class="brand">🎲 Random Media</span>
+    <div class="seg" id="svcSeg">
+      <button data-svc="imgur">Imgur</button>
+      <button data-svc="streamable">Streamable</button>
+      <button data-svc="favs">★ Favorites</button>
     </div>
-    <div id="media-container"></div>
-    <button id="back-to-top">▲</button>
+    <span class="ctl" title="How many to find per click">Count <input type="number" id="count" min="1" max="500"></span>
+    <span class="ctl" id="filterCtl" title="Uses an AI model to sort images into safe and NSFW">Filter
+      <select id="filter">
+        <option value="off">Off (show all)</option>
+        <option value="blur">Show all, blur NSFW</option>
+        <option value="sfw">SFW only</option>
+        <option value="nsfw">NSFW only</option>
+      </select>
+    </span>
+    <button class="btn primary" id="go">Load</button>
+    <button class="btn" id="clear" title="Clear the grid">Clear</button>
+    <span class="spacer"></span>
+    <button class="btn" id="settingsBtn">⚙ Settings</button>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div id="settings">
+    <div class="card">
+      <h3>Finding</h3>
+      <div class="row"><label>Keep loading as I scroll</label><input type="checkbox" id="infinite"></div>
+      <div class="row"><label>Parallel checks</label><input type="number" id="conc" min="1" max="40"></div>
+      <div class="row"><label>Imgur code length</label><select id="imgurLen"><option value="5">5 (old, ~40% hit)</option><option value="7">7 (new, very rare)</option><option value="mix">Mix (mostly 5)</option></select></div>
+      <div class="row"><label>Streamable code length</label><select id="strLen"><option value="4">4 (~15% hit)</option><option value="5">5 (very rare)</option><option value="6">6 (basically never)</option></select></div>
+      <p class="help">Imgur codes are random guesses, checked many at once. Lower this if you start getting rate-limited.</p>
+    </div>
+    <div class="card">
+      <h3>Image filters</h3>
+      <div class="row"><label>Type</label><select id="kind"><option value="all">Stills + GIFs</option><option value="still">Stills only</option><option value="gif">GIFs only</option></select></div>
+      <div class="row"><label>Min size (px, shortest side)</label><input type="number" id="minSide" min="0" max="4000" step="50"></div>
+      <div class="row"><label>Columns</label><input type="range" id="cols" min="1" max="10"></div>
+      <p class="help">Min size skips tiny junk such as icons, emotes and 1px tracking images.</p>
+    </div>
+    <div class="card">
+      <h3>NSFW model</h3>
+      <div class="row"><label>Confidence needed: <b id="confVal"></b></label><input type="range" id="conf" min="0.5" max="0.99" step="0.01"></div>
+      <p class="help">This replaces the old <b>0.75</b> box. For each image the model gives a % chance that it's NSFW. <b>SFW only</b> shows an image only if the model is at least this sure it's safe. <b>NSFW only</b> needs it at least this sure it's NSFW. <b>Blur</b> blurs anything it isn't this sure is safe. Higher values are stricter: fewer slip through, but more get thrown out.</p>
+      <p class="help">The model (~90 MB) downloads the first time you turn on a filter. Its status: <span id="modelState" class="pill">not loaded</span></p>
+      <div class="prog"><i id="modelProg"></i></div>
+    </div>
+    <div class="card">
+      <h3>History</h3>
+      <p class="help" style="margin-top:0">Every code checked is remembered so you never see repeats. (The original site was supposed to do this but never saved it.)</p>
+      <div class="row"><span id="histInfo" class="help" style="margin:0"></span></div>
+      <div class="row"><button class="btn" id="clearHist">Forget history</button><button class="btn" id="exportFavs">Export favorites</button></div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="grid"></div>
+  <div class="empty" id="empty">
+    <h2>Press Load or hit <kbd>Enter</kbd></h2>
+    <p>This page guesses random Imgur image codes and Streamable video codes and shows the ones that exist. Click anything to open it full size. In the viewer, use <kbd>←</kbd> <kbd>→</kbd> to move, <kbd>F</kbd> to favorite, <kbd>D</kbd> to download, <kbd>C</kbd> to copy the link and <kbd>Esc</kbd> to close.</p>
+    <p style="color:var(--warn)">Heads up: Imgur is random user content, so NSFW images will show up. Use the filter if that matters.</p>
+  </div>
+  <div id="sentinel"></div>
+  <div style="text-align:center"><button class="btn" id="more">Load more</button></div>
+</main>
+
+<div id="lb">
+  <div id="lbTop">
+    <span class="t" id="lbTitle"></span>
+    <button class="btn" id="lbFav">☆ Favorite</button>
+    <button class="btn" id="lbCopy">Copy link</button>
+    <button class="btn" id="lbDl">Download</button>
+    <button class="btn" id="lbOpen">Open ↗</button>
+    <button class="btn" id="lbClose">✕</button>
+  </div>
+  <div id="lbStage"><button class="nav" id="lbPrev">‹</button><div id="lbMedia"></div><button class="nav" id="lbNext">›</button></div>
+</div>
+<button class="btn" id="top">▲</button>
+<div id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- storage (localStorage, works when opened as a file) ----------
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('rmg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('rmg.' + k, JSON.stringify(v)); } catch (e) { console.warn('storage', e); } }
+};
+const DEFAULTS = { svc: 'imgur', count: 30, filter: 'off', infinite: true, conc: 12, imgurLen: '5', strLen: '4', kind: 'all', minSide: 100, cols: 5, conf: 0.75 };
+const S = Object.assign({}, DEFAULTS, store.get('settings', {}));
+const saveSettings = () => store.set('settings', S);
+
+const MAX_SEEN = 150000;
+const seen = { imgur: new Set(store.get('seen.imgur', [])), streamable: new Set(store.get('seen.streamable', [])) };
+let seenDirty = false;
+function markSeen(svc, id) { seen[svc].add(id); seenDirty = true; }
+setInterval(flushSeen, 4000);
+addEventListener('beforeunload', flushSeen);
+function flushSeen() {
+  if (!seenDirty) return; seenDirty = false;
+  for (const svc of ['imgur', 'streamable']) {
+    let arr = [...seen[svc]];
+    if (arr.length > MAX_SEEN) { arr = arr.slice(arr.length - MAX_SEEN); seen[svc] = new Set(arr); }
+    store.set('seen.' + svc, arr);
+  }
+  renderHist();
+}
+let favs = store.get('favs', []);
+const favKey = it => it.svc + ':' + it.id;
+const isFav = it => favs.some(f => favKey(f) === favKey(it));
+function toggleFav(it) {
+  if (isFav(it)) favs = favs.filter(f => favKey(f) !== favKey(it));
+  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
+  store.set('favs', favs);
+  document.querySelectorAll(`.item[data-key="${favKey(it)}"] .favb`).forEach(b => { b.classList.toggle('fav', isFav(it)); b.textContent = isFav(it) ? '★' : '☆'; });
+  toast(isFav(it) ? 'Added to favorites' : 'Removed from favorites');
+  if (lbIndex >= 0) syncLbFav();
+}
+
+// ---------- state ----------
+const stats = { checked: 0, found: 0, shown: 0, filtered: 0, t0: 0 };
+let items = [];           // displayed items (lightbox order)
+let runId = 0, running = false, target = 0, active = 0, backoffUntil = 0, backoff = 1000;
+let pendingClassify = 0;
+let fetchMode = 'fetch';  // 'fetch' or 'img' (fallback if CORS fetch is blocked)
+let fetchFails = 0;
+
+// ---------- ID generation ----------
+const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const LOWER = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const rand = n => { const a = new Uint32Array(n); crypto.getRandomValues(a); return a; };
+function randomCode(chars, len) { let s = ''; for (const v of rand(len)) s += chars[v % chars.length]; return s; }
+function newId(svc) {
+  for (let i = 0; i < 1000; i++) {
+    let id;
+    if (svc === 'imgur') {
+      const len = S.imgurLen === 'mix' ? (Math.random() < 0.9 ? 5 : 7) : +S.imgurLen;
+      id = randomCode(ALNUM, len);
+    } else id = randomCode(LOWER, +S.strLen);
+    if (!seen[svc].has(id)) return id;
+  }
+  return null;
+}
+
+// ---------- probing ----------
+class RateLimited extends Error {}
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4' };
+
+function imgDims(src) {
+  return new Promise(res => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => res(null); i.src = src; });
+}
+
+async function probeImgur(id) {
+  const url = `https://i.imgur.com/${id}.jpg`;
+  if (fetchMode === 'fetch') {
+    let r;
+    try { r = await fetch(url, { referrerPolicy: 'no-referrer' }); }
+    catch (e) {
+      if (++fetchFails >= 6 && stats.found === 0) { fetchMode = 'img'; setStatus('Direct fetch blocked here: switched to basic mode (the NSFW filter is off in this mode)'); }
+      return null;
+    }
+    if (r.status === 429) throw new RateLimited();
+    if (!r.ok || /removed\.png/.test(r.url)) return null;
+    const blob = await r.blob();
+    const type = blob.type || 'image/jpeg';
+    if (!type.startsWith('image/')) return null;
+    const src = URL.createObjectURL(blob);
+    const d = await imgDims(src);
+    if (!d || (d.w === 161 && d.h === 81)) { URL.revokeObjectURL(src); return null; }
+    const ext = EXT[type] || 'jpg';
+    return { svc: 'imgur', id, src, blob, w: d.w, h: d.h, size: blob.size, ext,
+      type: type === 'image/gif' ? 'gif' : 'image', link: `https://imgur.com/${id}`, direct: `https://i.imgur.com/${id}.${ext}` };
+  }
+  // fallback: plain <img> probe (no CORS needed)
+  const d = await imgDims(url);
+  if (!d || (d.w === 161 && d.h === 81)) return null;
+  return { svc: 'imgur', id, src: url, w: d.w, h: d.h, ext: 'jpg', type: 'image', link: `https://imgur.com/${id}`, direct: url };
+}
+
+const fixUrl = u => !u ? null : u.replace(/^(https?:)+\/\//, 'https://').replace(/^\/\//, 'https://');
+async function probeStreamable(id) {
+  let r;
+  try { r = await fetch(`https://api.streamable.com/videos/${id}`, { referrerPolicy: 'no-referrer' }); }
+  catch { return null; }
+  if (r.status === 429) throw new RateLimited();
+  if (!r.ok) return null;
+  let j; try { j = await r.json(); } catch { return null; }
+  if (!j || j.status !== 2 || !j.files) return null;
+  const f = j.files.mp4 || j.files['mp4-mobile'] || j.files.original;
+  if (!f || !f.url) return null;
+  return { svc: 'streamable', id, type: 'video', video: fixUrl(f.url), thumb: fixUrl(j.thumbnail_url), w: f.width, h: f.height,
+    duration: f.duration, size: f.size, title: j.title || '', link: `https://streamable.com/${id}`, direct: `https://streamable.com/${id}`, ext: 'mp4' };
+}
+
+// ---------- run loop ----------
+function needMore() { return stats.shown + pendingClassify < target; }
+function start(add) {
+  if (S.svc === 'favs') return;
+  if (!running) { runId++; running = true; stats.t0 = stats.t0 || performance.now(); }
+  target = Math.max(target, stats.shown) + add;
+  if (S.filter !== 'off' && S.svc === 'imgur' && fetchMode === 'fetch') ensureModel();
+  pump(); renderControls();
+}
+function stop() { running = false; runId++; target = stats.shown; pendingClassify = 0; renderControls(); setStatus(''); }
+function pump() {
+  if (!running) return;
+  const conc = S.svc === 'streamable' ? Math.min(S.conc, 5) : S.conc;
+  while (active < conc && needMore()) loop(runId);
+  if (active === 0 && pendingClassify === 0 && !needMore()) { running = false; renderControls(); setStatus(''); setTimeout(checkInfinite, 300); }
+}
+async function loop(myRun) {
+  active++;
+  const svc = S.svc;
+  try {
+    while (myRun === runId && running && needMore()) {
+      if (S.filter !== 'off' && svc === 'imgur' && fetchMode === 'fetch') {
+        if (!model.ready) { setStatus(model.error ? 'Model failed to load: ' + model.error : 'Loading NSFW model…'); if (model.error) { stop(); break; } await sleep(300); continue; }
+        if (pendingClassify > 10) { await sleep(120); continue; }
+      }
+      const wait = backoffUntil - Date.now();
+      if (wait > 0) { setStatus(`Rate-limited: waiting ${Math.ceil(wait / 1000)}s…`); await sleep(Math.min(wait, 1000)); continue; }
+      const id = newId(svc);
+      if (!id) { setStatus('You have checked almost every code of this length. Try another length.'); stop(); break; }
+      stats.checked++;
+      let res;
+      try { res = svc === 'imgur' ? await probeImgur(id) : await probeStreamable(id); }
+      catch (e) {
+        if (e instanceof RateLimited) { stats.checked--; backoffUntil = Date.now() + backoff; backoff = Math.min(backoff * 2, 60000); continue; }
+        res = null;
+      }
+      backoff = Math.max(1000, backoff * 0.9);
+      if (myRun !== runId) { if (res && res.blob) URL.revokeObjectURL(res.src); break; }
+      markSeen(svc, id);
+      if (!res) { renderStats(); continue; }
+      stats.found++;
+      if (!passesBasic(res)) { stats.filtered++; if (res.blob) URL.revokeObjectURL(res.src); renderStats(); continue; }
+      if (!needMore()) { seen[svc].delete(id); if (res.blob) URL.revokeObjectURL(res.src); break; } // extra hit from a parallel check: keep it for next time
+      accept(res, myRun);
+      renderStats();
+    }
+  } finally { active--; pump(); }
+}
+function passesBasic(it) {
+  if (it.svc !== 'imgur') return true;
+  if (S.kind === 'still' && it.type === 'gif') return false;
+  if (S.kind === 'gif' && it.type !== 'gif') return false;
+  if (S.minSide && Math.min(it.w, it.h) < S.minSide) return false;
+  return true;
+}
+function accept(it, myRun) {
+  const useModel = S.filter !== 'off' && it.svc === 'imgur' && it.blob && model.ready;
+  if (!useModel) { show(it); return; }
+  if (S.filter === 'blur') {
+    it.pendingBlur = true; const el = show(it);
+    classify(it).then(p => { if (p == null) return; it.nsfw = p; el.classList.toggle('blur', (1 - p) < S.conf); addScoreBadge(el, p); });
+    return;
+  }
+  pendingClassify++;
+  classify(it).then(p => {
+    if (myRun !== runId) { URL.revokeObjectURL(it.src); return; }
+    pendingClassify--;
+    const ok = p != null && (S.filter === 'sfw' ? (1 - p) >= S.conf : p >= S.conf);
+    if (ok) { it.nsfw = p; const el = show(it); addScoreBadge(el, p); }
+    else { stats.filtered++; URL.revokeObjectURL(it.src); }
+    renderStats(); pump();
+  });
+}
+
+// ---------- rendering ----------
+const grid = $('#grid');
+function fmtSize(b) { if (!b) return ''; return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB'; }
+function fmtDur(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+function show(it) {
+  if (stats.shown >= target && running && S.filter !== 'blur') { /* allow small overshoot */ }
+  stats.shown++;
+  items.push(it); it.idx = items.length - 1;
+  const el = makeTile(it);
+  grid.appendChild(el);
+  $('#empty').style.display = 'none';
+  return el;
+}
+function makeTile(it) {
+  const el = document.createElement('div');
+  el.className = 'item' + (it.pendingBlur ? ' blur' : '');
+  el.dataset.key = favKey(it);
+  const badges = [];
+  if (it.type === 'gif') badges.push('<span class="b">GIF</span>');
+  if (it.type === 'video') badges.push(`<span class="b">▶ ${fmtDur(it.duration)}</span>`);
+  if (it.svc === 'imgur' && it.w) badges.push(`<span class="b">${it.w}×${it.h}</span>`);
+  let media;
+  if (it.type === 'video') media = it.thumb ? `<img loading="lazy" src="${it.thumb}" alt="">` : `<video src="${it.video}#t=0.5" muted preload="metadata"></video>`;
+  else media = `<img loading="lazy" src="${it.src || it.direct}" alt="">`;
+  el.innerHTML = `${media}${it.type === 'video' ? '<div class="play"><span>▶</span></div>' : ''}
+    <div class="badges">${badges.join('')}</div>
+    <div class="acts"><button class="ib favb ${isFav(it) ? 'fav' : ''}" title="Favorite">${isFav(it) ? '★' : '☆'}</button><button class="ib openb" title="Open on site">↗</button></div>
+    <div class="meta"><span>${it.id}</span><span>${fmtSize(it.size)}</span></div>`;
+  const img = el.querySelector('img');
+  if (img && it.type === 'video') img.onerror = () => { img.replaceWith(Object.assign(document.createElement('video'), { src: it.video + '#t=0.5', muted: true, preload: 'metadata' })); };
+  el.addEventListener('click', e => {
+    if (e.target.closest('.favb')) { e.stopPropagation(); toggleFav(it); return; }
+    if (e.target.closest('.openb')) { e.stopPropagation(); window.open(it.link, '_blank', 'noopener'); return; }
+    if (el.classList.contains('blur')) { el.classList.remove('blur'); return; }
+    openLb(it.idx);
+  });
+  return el;
+}
+function addScoreBadge(el, p) {
+  const b = document.createElement('span');
+  const nsfw = p >= 0.5;
+  b.className = 'b ' + (nsfw ? 'nsfw' : 'sfw');
+  b.textContent = (nsfw ? 'NSFW ' : 'SFW ') + Math.round((nsfw ? p : 1 - p) * 100) + '%';
+  b.title = 'Model confidence';
+  el.querySelector('.badges').appendChild(b);
+}
+function clearGrid() {
+  stop();
+  for (const it of items) if (it.blob) URL.revokeObjectURL(it.src);
+  items = []; grid.innerHTML = ''; target = 0;
+  Object.assign(stats, { checked: 0, found: 0, shown: 0, filtered: 0, t0: 0 });
+  $('#empty').style.display = S.svc === 'favs' ? 'none' : '';
+  renderStats();
+}
+function renderFavs() {
+  clearGrid();
+  $('#empty').style.display = 'none';
+  if (!favs.length) { grid.innerHTML = '<div class="empty" style="column-span:all"><h2>No favorites yet</h2><p>Press ☆ on anything, or <kbd>F</kbd> in the viewer.</p></div>'; return; }
+  for (const f of favs) {
+    const it = Object.assign({}, f, { src: f.svc === 'imgur' ? f.direct : null });
+    items.push(it); it.idx = items.length - 1; stats.shown++;
+    grid.appendChild(makeTile(it));
+  }
+  renderStats();
+}
+
+// ---------- stats / controls ----------
+let statusMsg = '';
+function setStatus(m) { if (m !== statusMsg) { statusMsg = m; renderStats(); } }
+let statsRaf = 0;
+function renderStats() {
+  if (statsRaf) return;
+  statsRaf = requestAnimationFrame(() => {
+    statsRaf = 0;
+    if (S.svc === 'favs') { $('#stats').innerHTML = `<span><b>${favs.length}</b> favorites</span>`; return; }
+    const secs = stats.t0 ? (performance.now() - stats.t0) / 1000 : 0;
+    const rate = stats.checked ? (100 * stats.found / stats.checked).toFixed(1) : '0';
+    $('#stats').innerHTML = `<span>Shown <b>${stats.shown}</b>${running ? ' / ' + target : ''}</span><span>Checked <b>${stats.checked}</b></span><span>Hit rate <b>${rate}%</b></span>` +
+      (stats.filtered ? `<span>Filtered out <b>${stats.filtered}</b></span>` : '') +
+      (running && secs > 1 ? `<span><b>${(stats.checked / secs).toFixed(0)}</b> checks/s</span>` : '') +
+      (statusMsg ? `<span class="status">${statusMsg}</span>` : '');
+  });
+}
+function renderControls() {
+  document.querySelectorAll('#svcSeg button').forEach(b => b.classList.toggle('on', b.dataset.svc === S.svc));
+  const favMode = S.svc === 'favs';
+  $('#filterCtl').style.display = S.svc === 'imgur' ? '' : 'none';
+  $('#count').parentElement.style.display = favMode ? 'none' : '';
+  const go = $('#go');
+  go.style.display = favMode ? 'none' : '';
+  go.textContent = running ? 'Stop' : 'Load';
+  go.className = 'btn ' + (running ? 'stop' : 'primary');
+  $('#more').style.display = !favMode && !running && stats.shown > 0 && !S.infinite ? 'inline-block' : 'none';
+  $('#clear').style.display = favMode ? 'none' : '';
+}
+function renderHist() {
+  $('#histInfo').textContent = `${seen.imgur.size.toLocaleString()} Imgur and ${seen.streamable.size.toLocaleString()} Streamable codes remembered · ${favs.length} favorites`;
+}
+
+// ---------- NSFW model (lazy, runs in a background worker) ----------
+const model = { worker: null, ready: false, error: null, loading: false, cbs: new Map(), seq: 0, device: '' };
+const WORKER_SRC = `
+import { pipeline, env, RawImage } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
+env.allowLocalModels = false;
+try { await caches.open('rmg-probe'); } catch { env.useBrowserCache = false; }
+let clf, device = 'wasm';
+const progress = p => { if (p.status === 'progress' && p.total > 1e6) postMessage({ type: 'progress', file: p.file, pct: p.progress }); };
+async function load() {
+  let dtype = 'q8';
+  try { if (self.navigator.gpu && await self.navigator.gpu.requestAdapter()) { device = 'webgpu'; dtype = 'fp16'; } } catch {}
+  try { clf = await pipeline('image-classification', 'AdamCodd/vit-base-nsfw-detector', { device, dtype, progress_callback: progress }); }
+  catch (e) { if (device !== 'webgpu') throw e; device = 'wasm'; clf = await pipeline('image-classification', 'AdamCodd/vit-base-nsfw-detector', { device, dtype: 'q8', progress_callback: progress }); }
+  postMessage({ type: 'ready', device });
+}
+load().catch(e => postMessage({ type: 'error', error: String(e && e.message || e) }));
+let chain = Promise.resolve();
+onmessage = e => { chain = chain.then(async () => {
+  const { id, buf, mime } = e.data;
+  try {
+    const img = await RawImage.fromBlob(new Blob([buf], { type: mime }));
+    const out = await clf(img, { top_k: 2 });
+    let nsfw = 0; for (const o of out) if (String(o.label).toLowerCase() === 'nsfw') nsfw = o.score;
+    postMessage({ type: 'result', id, nsfw });
+  } catch (err) { postMessage({ type: 'result', id, error: String(err) }); }
+}); };`;
+function ensureModel() {
+  if (model.worker || model.loading) return;
+  model.loading = true; setModelState('downloading…');
+  try {
+    const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
+    model.worker = new Worker(url, { type: 'module' });
+  } catch (e) { model.error = 'Your browser blocked the background worker (' + e.message + ')'; setModelState('failed', true); return; }
+  model.worker.onmessage = e => {
+    const m = e.data;
+    if (m.type === 'progress') { $('#modelProg').style.width = (m.pct || 0).toFixed(0) + '%'; setModelState('downloading ' + (m.pct || 0).toFixed(0) + '%'); }
+    else if (m.type === 'ready') { model.ready = true; model.device = m.device; $('#modelProg').style.width = '100%'; setModelState('ready (' + (m.device === 'webgpu' ? 'GPU' : 'CPU') + ')'); setStatus(''); }
+    else if (m.type === 'error') { model.error = m.error; setModelState('failed', true); setStatus('NSFW model failed: ' + m.error); }
+    else if (m.type === 'result') { const cb = model.cbs.get(m.id); model.cbs.delete(m.id); cb && cb(m.error ? null : m.nsfw); }
+  };
+  model.worker.onerror = e => { model.error = e.message || 'worker error'; setModelState('failed', true); };
+}
+function setModelState(t, bad) { const el = $('#modelState'); el.textContent = t; el.style.color = bad ? 'var(--bad)' : ''; }
+async function classify(it) {
+  const buf = await it.blob.arrayBuffer();
+  return new Promise(res => { const id = ++model.seq; model.cbs.set(id, res); model.worker.postMessage({ id, buf, mime: it.blob.type }, [buf]); });
+}
+
+// ---------- lightbox ----------
+let lbIndex = -1;
+async function openLb(i) {
+  if (i < 0 || i >= items.length) return;
+  lbIndex = i; const it = items[i];
+  const box = $('#lbMedia'); box.innerHTML = '';
+  if (it.type === 'video') {
+    let src = it.video;
+    if (!src) { box.textContent = 'Loading…'; const fresh = await probeStreamable(it.id).catch(() => null); if (lbIndex !== i) return; src = fresh && fresh.video; box.textContent = ''; if (!src) { box.textContent = 'This video is no longer available.'; } }
+    if (src) { const v = document.createElement('video'); v.src = src; v.controls = true; v.autoplay = true; v.loop = true; v.playsInline = true; box.appendChild(v); }
+  } else {
+    const img = document.createElement('img'); img.src = it.src || it.direct; box.appendChild(img);
+  }
+  $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') + (it.nsfw != null ? ` · NSFW ${Math.round(it.nsfw * 100)}%` : '') + (it.title ? ` · ${it.title}` : '');
+  syncLbFav();
+  $('#lb').classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function syncLbFav() { const it = items[lbIndex]; if (!it) return; $('#lbFav').textContent = isFav(it) ? '★ Favorited' : '☆ Favorite'; }
+function closeLb() { $('#lb').classList.remove('open'); $('#lbMedia').innerHTML = ''; lbIndex = -1; document.body.style.overflow = ''; }
+function step(d) {
+  if (lbIndex < 0) return;
+  const n = lbIndex + d;
+  if (n >= items.length && S.svc !== 'favs') { start(Math.max(5, Math.min(S.count, 20))); toast('Loading more…'); return; }
+  openLb(Math.max(0, Math.min(items.length - 1, n)));
+}
+async function download(it) {
+  try {
+    let blob = it.blob;
+    if (!blob) { const r = await fetch(it.type === 'video' ? it.video : it.direct); blob = await r.blob(); }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${it.svc}-${it.id}.${it.ext || 'jpg'}`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch { window.open(it.type === 'video' ? it.video : it.direct, '_blank', 'noopener'); }
+}
+function copy(it) {
+  const text = it.svc === 'imgur' ? it.direct : it.link;
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied ' + text), () => { prompt('Copy link:', text); });
+}
+$('#lbClose').onclick = closeLb;
+$('#lbPrev').onclick = () => step(-1);
+$('#lbNext').onclick = () => step(1);
+$('#lbFav').onclick = () => toggleFav(items[lbIndex]);
+$('#lbCopy').onclick = () => copy(items[lbIndex]);
+$('#lbDl').onclick = () => download(items[lbIndex]);
+$('#lbOpen').onclick = () => window.open(items[lbIndex].link, '_blank', 'noopener');
+$('#lbStage').addEventListener('click', e => { if (e.target.id === 'lbStage' || e.target.id === 'lbMedia') closeLb(); });
+let tx = null;
+$('#lbStage').addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
+$('#lbStage').addEventListener('touchend', e => { if (tx == null) return; const dx = e.changedTouches[0].clientX - tx; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); tx = null; });
+
+// ---------- toast ----------
+let toastT;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1600); }
+
+// ---------- wiring ----------
+function bindNum(sel, key, min, max) {
+  const el = $(sel); el.value = S[key];
+  el.addEventListener('change', () => { let v = +el.value; if (isNaN(v)) v = DEFAULTS[key]; v = Math.max(min, Math.min(max, v)); S[key] = v; el.value = v; saveSettings(); });
+}
+function bindSel(sel, key, after) {
+  const el = $(sel); el.value = S[key];
+  el.addEventListener('change', () => { S[key] = el.type === 'checkbox' ? el.checked : el.value; saveSettings(); after && after(); });
+  if (el.type === 'checkbox') el.checked = !!S[key];
+}
+bindNum('#count', 'count', 1, 500);
+bindNum('#conc', 'conc', 1, 40);
+bindNum('#minSide', 'minSide', 0, 4000);
+bindSel('#filter', 'filter', () => { if (S.filter !== 'off') ensureModel(); });
+bindSel('#infinite', 'infinite', renderControls);
+bindSel('#imgurLen', 'imgurLen');
+bindSel('#strLen', 'strLen');
+bindSel('#kind', 'kind');
+const cols = $('#cols'); cols.value = S.cols; document.documentElement.style.setProperty('--cols', S.cols);
+cols.oninput = () => { S.cols = +cols.value; document.documentElement.style.setProperty('--cols', S.cols); saveSettings(); };
+const conf = $('#conf'); conf.value = S.conf; $('#confVal').textContent = Math.round(S.conf * 100) + '%';
+conf.oninput = () => { S.conf = +conf.value; $('#confVal').textContent = Math.round(S.conf * 100) + '%'; saveSettings(); };
+
+document.querySelectorAll('#svcSeg button').forEach(b => b.onclick = () => {
+  if (S.svc === b.dataset.svc) return;
+  S.svc = b.dataset.svc; saveSettings();
+  if (S.svc === 'favs') renderFavs(); else clearGrid();
+  renderControls();
+});
+$('#go').onclick = () => running ? stop() : start(S.count);
+$('#more').onclick = () => start(S.count);
+$('#clear').onclick = clearGrid;
+$('#settingsBtn').onclick = () => { $('#settings').classList.toggle('open'); renderHist(); };
+$('#clearHist').onclick = () => { if (!confirm('Forget all remembered codes? You may see repeats afterwards. Favorites are kept.')) return; seen.imgur.clear(); seen.streamable.clear(); seenDirty = true; flushSeen(); toast('History cleared'); };
+$('#exportFavs').onclick = () => {
+  const lines = favs.map(f => f.svc === 'imgur' ? f.direct : f.link).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines], { type: 'text/plain' })); a.download = 'favorites.txt'; a.click();
+};
+
+function checkInfinite() {
+  if (!S.infinite || S.svc === 'favs' || running || stats.shown === 0 || lbIndex >= 0) return;
+  // only once the user has actually scrolled down, and the bottom is near
+  if (scrollY > 50 && $('#sentinel').getBoundingClientRect().top < innerHeight + 900) start(Math.min(S.count, 30));
+}
+addEventListener('scroll', () => { $('#top').style.display = scrollY > 600 ? 'block' : 'none'; checkInfinite(); }, { passive: true });
+$('#top').onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
+
+addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea')) return;
+  if ($('#lb').classList.contains('open')) {
+    const it = items[lbIndex];
+    if (e.key === 'Escape') closeLb();
+    else if (e.key === 'ArrowRight') step(1);
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key.toLowerCase() === 'f') toggleFav(it);
+    else if (e.key.toLowerCase() === 'd') download(it);
+    else if (e.key.toLowerCase() === 'c') copy(it);
+    else if (e.key.toLowerCase() === 'o') window.open(it.link, '_blank', 'noopener');
+    else return;
+    e.preventDefault(); return;
+  }
+  if (e.key === 'Enter') { running ? stop() : start(S.count); e.preventDefault(); }
+});
+
+setInterval(() => { if (running) renderStats(); }, 1000);
+renderControls(); renderHist();
+if (S.svc === 'favs') renderFavs(); else renderStats();
+if (S.filter !== 'off' && S.svc === 'imgur') ensureModel();
+})();
+</script>
 </body>
 </html>
