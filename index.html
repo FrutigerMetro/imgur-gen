@@ -263,7 +263,13 @@ function rateOk() {
   if (liveConc != null && liveConc < S.conc) { liveConc = Math.min(S.conc, liveConc + Math.max(1, Math.ceil(liveConc / 4))); pump(); }
 }
 let pendingClassify = 0;
-let fetchFails = 0;
+let netFailStreak = 0, blockedMode = false, blockWait = 0;
+function netBlocked() {
+  stats.blocked = (stats.blocked || 0) + 1;
+  blockedMode = true; liveConc = 2; okStreak = 0;
+  blockWait = Math.min(Math.max(blockWait * 2, 15000), 300000);  // 15s, 30s, 1m … up to 5 minutes
+  backoffUntil = Date.now() + blockWait;
+}
 
 // ---------- ID generation ----------
 const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -294,10 +300,14 @@ async function fetchBlob(url, noRedirect) {
   let r;
   try { r = await fetch(url, { referrerPolicy: 'no-referrer', redirect: noRedirect ? 'manual' : 'follow' }); }
   catch {
-    if (++fetchFails >= 8 && stats.found === 0) { setStatus('Your browser is blocking image downloads, so images can\'t be safety-checked. Nothing will be shown.'); stop(); }
+    // No answer at all. After lots of guesses Imgur can block a connection for a while, and the browser just
+    // sees failed requests. Many in a row = pause and retry slowly, instead of silently guessing into a wall.
+    if (++netFailStreak >= 25) { netFailStreak = 0; netBlocked(); }
     return null;
   }
-  if (r.status === 429) throw new RateLimited();
+  netFailStreak = 0;
+  if (blockedMode) { blockedMode = false; blockWait = Math.max(0, blockWait / 2); setStatus(''); }
+  if (r.status === 429 || (noRedirect && (r.status === 403 || r.status === 503))) throw new RateLimited();
   rateOk();
   // Imgur answers a code that doesn't exist with a redirect to removed.png. Not following it halves the requests per miss.
   if (r.type === 'opaqueredirect') return null;
@@ -415,7 +425,12 @@ async function loop(myRun) {
       if (pendingClassify > 10) { await sleep(120); continue; }
       if (active > curConc()) break;  // speed was lowered: this extra parallel check stops
       const wait = backoffUntil - Date.now();
-      if (wait > 0) { setStatus(`Site asked us to slow down: pausing ${Math.ceil(wait / 1000)}s, then continuing with ${curConc()} parallel checks`); await sleep(Math.min(wait, 1000) + Math.random() * 200); continue; }
+      if (wait > 0) {
+        setStatus(blockedMode
+          ? `${svc === 'imgur' ? 'Imgur' : 'The site'} isn't answering. After lots of guesses it can block your connection for a few minutes. Trying again in ${Math.ceil(wait / 1000)}s…`
+          : `Site asked us to slow down: pausing ${Math.ceil(wait / 1000)}s, then continuing with ${curConc()} parallel checks`);
+        await sleep(Math.min(wait, 1000) + Math.random() * 200); continue;
+      }
       if (statusMsg.startsWith('Site asked')) setStatus('');
       let id = svc === 'wikimedia' ? null : newId(svc, svc === 'imgur' ? pickImgurLen() : 0);
       if (svc !== 'wikimedia' && !id) { setStatus('You have checked almost every old code. Switch Imgur years to include newer ones.'); stop(); break; }
@@ -563,6 +578,8 @@ function renderStats() {
     const rate = stats.checked ? (100 * stats.found / stats.checked).toFixed(1) : '0';
     $('#stats').innerHTML = `<span>Shown <b>${stats.shown}</b>${running ? ' / ' + target : ''}</span><span>Checked <b>${stats.checked}</b></span><span>Hit rate <b>${rate}%</b></span>` +
       (stats.filtered ? `<span>Filtered out <b>${stats.filtered}</b></span>` : '') +
+      (running && pendingClassify ? `<span>Safety-checking <b>${pendingClassify}</b></span>` : '') +
+      (running && curConc() < S.conc ? `<span>Speed <b>${curConc()}/${S.conc}</b></span>` : '') +
       (running && secs > 1 ? `<span><b>${(stats.checked / secs).toFixed(0)}</b> checks/s</span>` : '') +
       (statusMsg ? `<span class="status">${statusMsg}</span>` : '');
   });
@@ -720,6 +737,26 @@ onmessage = e => { chain = chain.then(async () => {
     postMessage({ type: 'result', id, r });
   } catch (err) { postMessage({ type: 'result', id, r: { error: String(err && err.message || err) } }); }
 }); };`;
+// Watchdog: if images are waiting for a verdict and the checker hasn't answered for a while (a GPU reset or
+// running out of memory can silently freeze it), throw the waiting images away and restart the checker.
+// The models are cached, so a restart only takes a few seconds.
+model.lastActivity = 0; model.restartTimes = [];
+setInterval(() => {
+  if (!model.ready || !model.cbs.size) return;
+  const limit = model.device === 'webgpu' ? 45000 : 150000;
+  if (Date.now() - model.lastActivity > limit) restartModel('the safety checker stopped responding');
+}, 5000);
+function restartModel(reason) {
+  for (const cb of model.cbs.values()) cb({ error: reason });  // waiting images are discarded, never shown unchecked
+  model.cbs.clear();
+  try { model.worker && model.worker.terminate(); } catch {}
+  model.worker = null; model.loading = false; model.ready = false;
+  const now = Date.now();
+  model.restartTimes = model.restartTimes.filter(t => now - t < 600000).concat(now);
+  if (model.restartTimes.length > 4) { model.error = reason + ' and keeps failing. Reload the page to try again.'; setModelState('failed', true); setStatus('Safety filter failed, so nothing will be shown: ' + model.error); return; }
+  setStatus('The safety checker froze (' + reason + '), restarting it…');
+  ensureModel();
+}
 function ensureModel() {
   if (model.worker || model.loading) return;
   model.loading = true; setModelState('downloading…');
@@ -732,10 +769,12 @@ function ensureModel() {
     if (m.type === 'progress') { $('#modelProg').style.width = (m.pct || 0).toFixed(0) + '%'; setModelState('downloading ' + (m.pct || 0).toFixed(0) + '%'); }
     else if (m.type === 'ready') { model.ready = true; model.device = m.device; $('#modelProg').style.width = '100%'; setModelState('ready (' + (m.device === 'webgpu' ? 'GPU' : 'CPU') + ')'); setStatus(''); }
     else if (m.type === 'error') { model.error = m.error; setModelState('failed', true); setStatus('NSFW model failed: ' + m.error); }
-    else if (m.type === 'result') { const cb = model.cbs.get(m.id); model.cbs.delete(m.id); cb && cb(m.r); }
+    else if (m.type === 'result') { model.lastActivity = Date.now(); const cb = model.cbs.get(m.id); model.cbs.delete(m.id); cb && cb(m.r); }
   };
   model.worker.onerror = e => {
-    model.error = e.message || 'worker error'; model.ready = false; setModelState('failed', true);
+    const msg = e.message || 'worker error';
+    if (model.ready) { restartModel(msg); return; }  // crashed after loading fine: restart it
+    model.error = msg; model.ready = false; setModelState('failed', true);
     for (const cb of model.cbs.values()) cb({ error: model.error });  // anything waiting is thrown away, not shown
     model.cbs.clear();
   };
@@ -744,7 +783,13 @@ function setModelState(t, bad) { const el = $('#modelState'); el.textContent = t
 async function classify(it) {
   if (!model.ready || !it.blob) return { error: 'not checked' };
   const buf = await it.blob.arrayBuffer();
-  return new Promise(res => { const id = ++model.seq; model.cbs.set(id, res); model.worker.postMessage({ id, buf, mime: it.blob.type }, [buf]); });
+  if (!model.ready || !model.worker) return { error: 'not checked' };
+  return new Promise(res => {
+    const id = ++model.seq;
+    if (!model.cbs.size) model.lastActivity = Date.now();  // queue was empty: start the watchdog clock now
+    model.cbs.set(id, res);
+    try { model.worker.postMessage({ id, buf, mime: it.blob.type }, [buf]); } catch (e) { model.cbs.delete(id); res({ error: String(e) }); }
+  });
 }
 
 // ---------- lightbox ----------
