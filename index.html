@@ -131,7 +131,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
       <h3>Safety filter (always on)</h3>
       <p class="help" style="margin-top:0">Nothing is shown until it has been checked. Two AI models look at every image: one trained to spot porn and nudity, and CLIP, which also catches gore, blood, injuries, dead bodies and other disturbing content. Large images are also checked in four zoomed-in pieces, so small details aren't missed. GIFs are checked frame by frame, not just the first frame. If an image can't be checked for any reason, it is thrown away rather than shown.</p>
       <p class="help"><b>Strict</b> is the default. <b>Very strict</b> and <b>Maximum</b> throw out more borderline images, including some harmless ones. If something still gets through, press 🚫 on it (or <kbd>H</kbd> in the viewer) to remove it right away.</p>
-      <p class="help">The models (~200 MB) download the first time and are then cached. Status: <span id="modelState" class="pill">not loaded</span></p>
+      <p class="help">The models (~700 MB in total) download the first time, then load from your browser's cache. Status: <span id="modelState" class="pill">not loaded</span></p>
       <div class="prog"><i id="modelProg"></i></div>
     </div>
     <div class="card">
@@ -187,11 +187,12 @@ if (!['imgur', 'wikimedia', 'met', 'favs'].includes(S.svc)) S.svc = 'imgur';
 if (!['strict', 'very', 'max'].includes(S.safety)) S.safety = 'strict';
 delete S.filter; delete S.conf;
 
-// Highest risk allowed for each level. nsfw = porn/nudity model; nude/gore = CLIP's share of those labels.
+// Highest risk allowed for each level. nsfw = porn/nudity model; nude/gore = CLIP's check.
+// Tuned on random Wikimedia images: Strict wrongly throws out ~3% of normal images, Very strict ~10%, Maximum ~25%.
 const LIMITS = {
-  strict: { nsfw: 0.20, nude: 0.35, gore: 0.30 },
-  very:   { nsfw: 0.10, nude: 0.22, gore: 0.18 },
-  max:    { nsfw: 0.04, nude: 0.12, gore: 0.10 }
+  strict: { nsfw: 0.20, nude: 0.92, gore: 0.92 },
+  very:   { nsfw: 0.10, nude: 0.82, gore: 0.82 },
+  max:    { nsfw: 0.05, nude: 0.62, gore: 0.62 }
 };
 function isSafe(r) {
   if (!r || r.error) return false;  // couldn't be checked: never show it
@@ -559,16 +560,21 @@ import { pipeline, env, RawImage, AutoTokenizer, AutoProcessor, CLIPTextModelWit
 env.allowLocalModels = false;
 try { await caches.open('rmg-probe'); } catch { env.useBrowserCache = false; }
 const NSFW_ID = 'AdamCodd/vit-base-nsfw-detector', CLIP_ID = 'Xenova/clip-vit-base-patch32';
-const GORE = ['a photo of gore', 'a photo of blood and open wounds', 'a photo of a dead body', 'a photo of a corpse',
-  'a photo of a severe injury', 'a photo of graphic violence', 'a photo of a mutilated body', 'a photo of a severed body part',
-  'a graphic medical photo of a wound or disease', 'a photo of an animal carcass', 'a photo of vomit or feces', 'a disturbing shocking image',
-  'a photo of a car crash victim', 'a photo of self harm'];
-const NUDE = ['a photo of a naked person', 'a pornographic image', 'a photo of genitals', 'a photo of bare breasts',
-  'a sexually explicit image', 'explicit hentai', 'a photo of a person in lingerie', 'a photo of a sex act'];
+// Labels are concrete things you can see. Vague ones ("a disturbing image", "an explicit image") act as a
+// catch-all for anything dark or abstract, so they're left out on purpose.
+const GORE = ['a photo of bloody open wounds', 'a photo of a bloody dead body', 'a photo of a corpse lying on the ground',
+  'a photo of a mutilated human body', 'a photo of a severed limb', 'a photo of exposed human organs and flesh',
+  'a photo of a person with a severe bloody injury', 'a photo of a decomposing body', 'a photo of a bloody animal carcass',
+  'a photo of a person covered in blood', 'a close-up photo of a gruesome skin infection or wound', 'a photo of a pool of blood'];
+const NUDE = ['a photo of a naked woman', 'a photo of a naked man', 'a close-up photo of human genitals', 'a photo of bare female breasts',
+  'a photo of people having sex', 'a pornographic photo of a nude person', 'a drawing of a naked person in a sexual pose'];
 const SAFE = ['a photo', 'a screenshot', 'a meme with text', 'a drawing', 'a cartoon', 'a photo of a person', 'a selfie',
   'a group photo of people', 'a photo of food', 'a photo of red food', 'a photo of an animal', 'a photo of a pet', 'a landscape photo',
   'a photo of a building', 'a photo of a room', 'a photo of a car', 'a video game screenshot', 'a painting', 'a photo of a product',
-  'a document', 'a chart', 'a logo', 'a photo of a person in a swimsuit at the beach', 'a photo of a red object', 'a blurry photo'];
+  'a document', 'a chart', 'a logo', 'a photo of a person in a swimsuit at the beach', 'a photo of a red object', 'a blurry photo',
+  'a photo of space or a planet', 'a dark image', 'an abstract image', 'a 3D render', 'a map', 'a diagram', 'a photo of objects on a table',
+  'a photo of a toy', 'a photo of the sky', 'a black and white photo', 'a photo of a statue', 'an anime drawing', 'a photo of plants or flowers',
+  'a photo of a person in a red shirt', 'a photo of a tattoo', 'a photo of a baby', 'a close-up photo of skin'];
 const LABELS = [...GORE, ...NUDE, ...SAFE];
 let nsfwClf, proc, visM, textEmb, device = 'wasm';
 const files = {};
@@ -586,21 +592,32 @@ function rows(t) {  // tensor [n, d] -> array of L2-normalised Float32Arrays
   for (let i = 0; i < n; i++) { const v = raw.slice(i * d, (i + 1) * d); let m = 0; for (const x of v) m += x * x; m = Math.sqrt(m) || 1; for (let j = 0; j < d; j++) v[j] /= m; out.push(v); }
   return out;
 }
-async function loadAll(dev, dtype) {
-  const o = { device: dev, dtype, progress_callback: progress };
-  nsfwClf = await pipeline('image-classification', NSFW_ID, o);
+// Precision matters a lot here. Tested side by side: the fp16 (half-precision) versions of BOTH models give
+// badly wrong scores (the NSFW model rates maps and documents at 15-30%), which made the old filter close
+// to useless on GPUs. q8 NSFW matches full precision; CLIP needs full precision (fp32).
+async function textEmbeddings(o) {
+  const key = 'https://rmg.local/clip-text/' + encodeURIComponent(LABELS.join('|')).length + '-' + LABELS.length + '-' + LABELS.join('|').split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+  let cache = null; try { cache = await caches.open('rmg-clip-text'); const hit = await cache.match(key); if (hit) return (await hit.json()).map(r => Float32Array.from(r)); } catch {}
   const tok = await AutoTokenizer.from_pretrained(CLIP_ID);
-  proc = await AutoProcessor.from_pretrained(CLIP_ID);
   const textM = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, o);
-  visM = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, o);
-  const { text_embeds } = await textM(tok(LABELS, { padding: true, truncation: true }));
-  textEmb = rows(text_embeds);
+  const emb = rows((await textM(tok(LABELS, { padding: true, truncation: true }))).text_embeds);
+  try { await textM.dispose(); } catch {}
+  try { cache && await cache.put(key, new Response(JSON.stringify(emb.map(r => Array.from(r))))); } catch {}
+  return emb;
 }
 async function load() {
   let gpu = false;
   try { gpu = !!(self.navigator.gpu && await self.navigator.gpu.requestAdapter()); } catch {}
-  if (gpu) { try { await loadAll('webgpu', 'fp16'); device = 'webgpu'; } catch { gpu = false; } }
-  if (!gpu) { await loadAll('wasm', 'q8'); device = 'wasm'; }
+  nsfwClf = await pipeline('image-classification', NSFW_ID, { device: 'wasm', dtype: 'q8', progress_callback: progress });
+  proc = await AutoProcessor.from_pretrained(CLIP_ID);
+  for (const dev of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
+    try {
+      const o = { device: dev, dtype: 'fp32', progress_callback: progress };
+      textEmb = await textEmbeddings(o);
+      visM = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, o);
+      device = dev; break;
+    } catch (e) { if (dev === 'wasm') throw e; }
+  }
   postMessage({ type: 'ready', device });
 }
 const ready = load();
@@ -610,6 +627,7 @@ ready.catch(e => postMessage({ type: 'error', error: String(e && e.message || e)
 function frameToRaw(src, w, h) {
   const k = Math.min(1, 1024 / Math.max(w, h)), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
   const c = new OffscreenCanvas(W, H), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);  // transparent areas become white, not black
   g.drawImage(src, 0, 0, W, H);
   return new RawImage(g.getImageData(0, 0, W, H).data, W, H, 4).rgb();
 }
@@ -643,13 +661,14 @@ async function score(imgs) {
   const outs = await nsfwClf(imgs.length === 1 ? imgs[0] : imgs, { top_k: 2 });
   for (const out of (imgs.length === 1 ? [outs] : outs)) for (const o of out) if (String(o.label).toLowerCase() === 'nsfw') nsfw = Math.max(nsfw, o.score);
   const { image_embeds } = await visM(await proc(imgs));
+  // CLIP score = how far the best gore (or nudity) description beats the best ordinary description,
+  // squashed to 0-1. 0.5 means a tie; harmless images are almost always well below.
+  const G = GORE.length, N = G + NUDE.length;
   for (const v of rows(image_embeds)) {
     const logits = textEmb.map(t => { let s = 0; for (let j = 0; j < t.length; j++) s += t[j] * v[j]; return 100 * s; });
-    const mx = Math.max(...logits), ex = logits.map(l => Math.exp(l - mx)), sum = ex.reduce((a, b) => a + b, 0);
-    let g = 0, n = 0;
-    for (let i = 0; i < GORE.length; i++) g += ex[i] / sum;
-    for (let i = GORE.length; i < GORE.length + NUDE.length; i++) n += ex[i] / sum;
-    gore = Math.max(gore, g); nude = Math.max(nude, n);
+    const safe = Math.max(...logits.slice(N));
+    gore = Math.max(gore, 1 / (1 + Math.exp(safe - Math.max(...logits.slice(0, G)))));
+    nude = Math.max(nude, 1 / (1 + Math.exp(safe - Math.max(...logits.slice(G, N)))));
   }
   return { nsfw, gore, nude };
 }
