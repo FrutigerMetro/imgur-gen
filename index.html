@@ -94,18 +94,16 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
     <span class="brand">🎲 Random Media</span>
     <div class="seg" id="svcSeg">
       <button data-svc="imgur">Imgur</button>
-      <button data-svc="streamable">Streamable</button>
       <button data-svc="wikimedia" title="Random files from Wikimedia Commons: photos, maps, scans, historic images">Wikimedia</button>
       <button data-svc="met" title="Random artworks from the Metropolitan Museum of Art">The Met</button>
       <button data-svc="favs">★ Favorites</button>
     </div>
     <span class="ctl" title="How many to find per click">Count <input type="number" id="count" min="1" max="500"></span>
-    <span class="ctl" id="filterCtl" title="Uses an AI model to sort images into safe and NSFW">Filter
-      <select id="filter">
-        <option value="off">Off (show all)</option>
-        <option value="blur">Show all, blur NSFW</option>
-        <option value="sfw">SFW only</option>
-        <option value="nsfw">NSFW only</option>
+    <span class="ctl" id="filterCtl" title="Every image is checked for nudity and gore before it is shown. This can't be turned off.">🛡 Safe filter
+      <select id="safety">
+        <option value="strict">Strict</option>
+        <option value="very">Very strict</option>
+        <option value="max">Maximum</option>
       </select>
     </span>
     <button class="btn primary" id="go">Load</button>
@@ -120,7 +118,6 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
       <div class="row"><label>Keep loading as I scroll</label><input type="checkbox" id="infinite"></div>
       <div class="row"><label>Parallel checks</label><input type="number" id="conc" min="1" max="40"></div>
       <div class="row"><label>Imgur code length</label><select id="imgurLen"><option value="5">5 (old, ~40% hit)</option><option value="7">7 (new, very rare)</option><option value="mix">Mix (mostly 5)</option></select></div>
-      <div class="row"><label>Streamable code length</label><select id="strLen"><option value="4">4 (~15% hit)</option><option value="5">5 (very rare)</option><option value="6">6 (basically never)</option></select></div>
       <p class="help">Imgur codes are random guesses, checked many at once. Lower this if you start getting rate-limited.</p>
     </div>
     <div class="card">
@@ -131,10 +128,10 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
       <p class="help">Min size skips tiny junk such as icons, emotes and 1px tracking images.</p>
     </div>
     <div class="card">
-      <h3>NSFW model</h3>
-      <div class="row"><label>Confidence needed: <b id="confVal"></b></label><input type="range" id="conf" min="0.5" max="0.99" step="0.01"></div>
-      <p class="help">This replaces the old <b>0.75</b> box. For each image the model gives a % chance that it's NSFW. <b>SFW only</b> shows an image only if the model is at least this sure it's safe. <b>NSFW only</b> needs it at least this sure it's NSFW. <b>Blur</b> blurs anything it isn't this sure is safe. Higher values are stricter: fewer slip through, but more get thrown out.</p>
-      <p class="help">The model (~90 MB) downloads the first time you turn on a filter. Its status: <span id="modelState" class="pill">not loaded</span></p>
+      <h3>Safety filter (always on)</h3>
+      <p class="help" style="margin-top:0">Nothing is shown until it has been checked. Two AI models look at every image: one trained to spot porn and nudity, and CLIP, which also catches gore, blood, injuries, dead bodies and other disturbing content. Large images are also checked in four zoomed-in pieces, so small details aren't missed. GIFs are checked frame by frame, not just the first frame. If an image can't be checked for any reason, it is thrown away rather than shown.</p>
+      <p class="help"><b>Strict</b> is the default. <b>Very strict</b> and <b>Maximum</b> throw out more borderline images, including some harmless ones. If something still gets through, press 🚫 on it (or <kbd>H</kbd> in the viewer) to remove it right away.</p>
+      <p class="help">The models (~200 MB) download the first time and are then cached. Status: <span id="modelState" class="pill">not loaded</span></p>
       <div class="prog"><i id="modelProg"></i></div>
     </div>
     <div class="card">
@@ -150,8 +147,8 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
   <div id="grid"></div>
   <div class="empty" id="empty">
     <h2>Press Load or hit <kbd>Enter</kbd></h2>
-    <p>This page pulls random images from Imgur, Wikimedia Commons and The Met museum, plus random Streamable videos. Click anything to open it full size. In the viewer, use <kbd>←</kbd> <kbd>→</kbd> to move, <kbd>F</kbd> to favorite, <kbd>D</kbd> to download, <kbd>C</kbd> to copy the link and <kbd>Esc</kbd> to close.</p>
-    <p style="color:var(--warn)">Heads up: Imgur is random user content, so NSFW images will show up. Use the filter if that matters.</p>
+    <p>This page pulls random images from Imgur, Wikimedia Commons and The Met museum. Click anything to open it full size. In the viewer, use <kbd>←</kbd> <kbd>→</kbd> to move, <kbd>F</kbd> to favorite, <kbd>H</kbd> to hide, <kbd>D</kbd> to download, <kbd>C</kbd> to copy the link and <kbd>Esc</kbd> to close.</p>
+    <p style="color:var(--good)">🛡 Safe mode: every image is checked for nudity and gore before it appears. No filter is perfect, so if anything bad slips through, hit 🚫 (or <kbd>H</kbd>) to get rid of it.</p>
   </div>
   <div id="sentinel"></div>
   <div style="text-align:center"><button class="btn" id="more">Load more</button></div>
@@ -160,6 +157,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
 <div id="lb">
   <div id="lbTop">
     <span class="t" id="lbTitle"></span>
+    <button class="btn" id="lbHide" title="Remove this image (H)">🚫 Hide</button>
     <button class="btn" id="lbFav">☆ Favorite</button>
     <button class="btn" id="lbCopy">Copy link</button>
     <button class="btn" id="lbDl">Download</button>
@@ -182,8 +180,26 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('rmg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('rmg.' + k, JSON.stringify(v)); } catch (e) { console.warn('storage', e); } }
 };
-const DEFAULTS = { svc: 'imgur', count: 30, filter: 'off', infinite: true, conc: 12, imgurLen: '5', strLen: '4', kind: 'all', minSide: 100, cols: 5, conf: 0.75 };
+const DEFAULTS = { svc: 'imgur', count: 30, safety: 'strict', infinite: true, conc: 12, imgurLen: '5', strLen: '4', kind: 'all', minSide: 100, cols: 5 };
 const S = Object.assign({}, DEFAULTS, store.get('settings', {}));
+// Safe mode: Streamable (unscannable random videos) is gone, and the old filter/blur/NSFW-only settings no longer exist.
+if (!['imgur', 'wikimedia', 'met', 'favs'].includes(S.svc)) S.svc = 'imgur';
+if (!['strict', 'very', 'max'].includes(S.safety)) S.safety = 'strict';
+delete S.filter; delete S.conf;
+
+// Highest risk allowed for each level. nsfw = porn/nudity model; nude/gore = CLIP's share of those labels.
+const LIMITS = {
+  strict: { nsfw: 0.20, nude: 0.35, gore: 0.30 },
+  very:   { nsfw: 0.10, nude: 0.22, gore: 0.18 },
+  max:    { nsfw: 0.04, nude: 0.12, gore: 0.10 }
+};
+function isSafe(r) {
+  if (!r || r.error) return false;  // couldn't be checked: never show it
+  const L = LIMITS[S.safety] || LIMITS.strict;
+  return r.nsfw < L.nsfw && r.nude < L.nude && r.gore < L.gore;
+}
+// Titles on Wikimedia / The Met that are a giveaway (they have lots of medical, anatomical and nude content).
+const BAD_TITLE = /\b(nude|nudes|nudity|naked|penis|penile|vagina|vaginal|vulva|labia|genital|genitalia|breasts?|nipples?|topless|sex|sexual|porn|pornograph|erotic|erotica|intercourse|masturbat|autopsy|corpse|corpses|cadaver|dead body|dead bodies|gore|gory|wound|wounds|wounded|injury|injuries|injured|surgery|surgical|lesion|lesions|tumou?r|necrosis|necrotic|decapitat|beheaded|execution|executed|hanged|lynching|massacre|atrocity|carcass|feces|faeces|excrement|vomit|pathology|pathological|anus|anal|rectum|rectal|gangrene|amputat|mutilat|abscess|ulcer|rash|infection|disease|syphilis|smallpox)\b/i;
 const saveSettings = () => store.set('settings', S);
 
 const MAX_SEEN = 150000;
@@ -219,7 +235,6 @@ const stats = { checked: 0, found: 0, shown: 0, filtered: 0, t0: 0 };
 let items = [];           // displayed items (lightbox order)
 let runId = 0, running = false, target = 0, active = 0, backoffUntil = 0, backoff = 1000;
 let pendingClassify = 0;
-let fetchMode = 'fetch';  // 'fetch' or 'img' (fallback if CORS fetch is blocked)
 let fetchFails = 0;
 
 // ---------- ID generation ----------
@@ -248,31 +263,32 @@ function imgDims(src) {
   return new Promise(res => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => res(null); i.src = src; });
 }
 
-async function probeImgur(id) {
-  const url = `https://i.imgur.com/${id}.jpg`;
-  if (fetchMode === 'fetch') {
-    let r;
-    try { r = await fetch(url, { referrerPolicy: 'no-referrer' }); }
-    catch (e) {
-      if (++fetchFails >= 6 && stats.found === 0) { fetchMode = 'img'; setStatus('Direct fetch blocked here: switched to basic mode (the NSFW filter is off in this mode)'); }
-      return null;
-    }
-    if (r.status === 429) throw new RateLimited();
-    if (!r.ok || /removed\.png/.test(r.url)) return null;
-    const blob = await r.blob();
-    const type = blob.type || 'image/jpeg';
-    if (!type.startsWith('image/')) return null;
-    const src = URL.createObjectURL(blob);
-    const d = await imgDims(src);
-    if (!d || (d.w === 161 && d.h === 81)) { URL.revokeObjectURL(src); return null; }
-    const ext = EXT[type] || 'jpg';
-    return { svc: 'imgur', id, src, blob, w: d.w, h: d.h, size: blob.size, ext,
-      type: type === 'image/gif' ? 'gif' : 'image', link: `https://imgur.com/${id}`, direct: `https://i.imgur.com/${id}.${ext}` };
+// Download an image as a blob so it can be safety-checked. Anything that can't be downloaded is skipped, never shown unchecked.
+async function fetchBlob(url) {
+  let r;
+  try { r = await fetch(url, { referrerPolicy: 'no-referrer' }); }
+  catch {
+    if (++fetchFails >= 8 && stats.found === 0) { setStatus('Your browser is blocking image downloads, so images can\'t be safety-checked. Nothing will be shown.'); stop(); }
+    return null;
   }
-  // fallback: plain <img> probe (no CORS needed)
-  const d = await imgDims(url);
-  if (!d || (d.w === 161 && d.h === 81)) return null;
-  return { svc: 'imgur', id, src: url, w: d.w, h: d.h, ext: 'jpg', type: 'image', link: `https://imgur.com/${id}`, direct: url };
+  if (r.status === 429) throw new RateLimited();
+  if (!r.ok) return null;
+  const blob = await r.blob();
+  if (!(blob.type || '').startsWith('image/')) return null;
+  return { blob, finalUrl: r.url };
+}
+
+async function probeImgur(id) {
+  const got = await fetchBlob(`https://i.imgur.com/${id}.jpg`);
+  if (!got || /removed\.png/.test(got.finalUrl)) return null;
+  const { blob } = got;
+  const type = blob.type || 'image/jpeg';
+  const src = URL.createObjectURL(blob);
+  const d = await imgDims(src);
+  if (!d || (d.w === 161 && d.h === 81)) { URL.revokeObjectURL(src); return null; }
+  const ext = EXT[type] || 'jpg';
+  return { svc: 'imgur', id, src, blob, w: d.w, h: d.h, size: blob.size, ext,
+    type: type === 'image/gif' ? 'gif' : 'image', link: `https://imgur.com/${id}`, direct: `https://i.imgur.com/${id}.${ext}` };
 }
 
 const fixUrl = u => !u ? null : u.replace(/^(https?:)+\/\//, 'https://').replace(/^\/\//, 'https://');
@@ -311,7 +327,13 @@ async function fetchWiki() {
 }
 async function probeWikimedia() {
   if (!wikiBuf.length) { wikiFill = wikiFill || fetchWiki().finally(() => { wikiFill = null; }); await wikiFill; }
-  return wikiBuf.length ? wikiBuf.shift() : null;
+  const it = wikiBuf.length ? wikiBuf.shift() : null;
+  if (!it || seen.wikimedia.has(it.id)) return null;
+  if (BAD_TITLE.test(it.title)) { markSeen('wikimedia', it.id); stats.filtered++; return null; }
+  const got = await fetchBlob(it.src);
+  if (!got) return null;
+  it.blob = got.blob; it.src = URL.createObjectURL(got.blob);
+  return it;
 }
 
 // The Met: guess a random object number, keep it if it has a public-domain image.
@@ -322,11 +344,16 @@ async function probeMet(id) {
   if (!r.ok) return null;
   let j; try { j = await r.json(); } catch { return null; }
   if (!j || !j.primaryImageSmall) return null;
-  const d = await imgDims(j.primaryImageSmall);
-  if (!d) return null;
   const who = j.artistDisplayName || j.culture || j.department || '';
-  return { svc: 'met', id: String(id), src: j.primaryImageSmall, full: j.primaryImage || j.primaryImageSmall, w: d.w, h: d.h, ext: 'jpg', type: 'image',
-    title: [j.title, who, j.objectDate].filter(Boolean).join(' · '), link: j.objectURL || `https://www.metmuseum.org/art/collection/search/${id}`, direct: j.primaryImage || j.primaryImageSmall };
+  const title = [j.title, who, j.objectDate].filter(Boolean).join(' · ');
+  if (BAD_TITLE.test([title, j.objectName, j.classification].join(' '))) { stats.filtered++; return null; }
+  const got = await fetchBlob(j.primaryImageSmall);
+  if (!got) return null;
+  const src = URL.createObjectURL(got.blob);
+  const d = await imgDims(src);
+  if (!d) { URL.revokeObjectURL(src); return null; }
+  return { svc: 'met', id: String(id), src, blob: got.blob, full: j.primaryImage || j.primaryImageSmall, w: d.w, h: d.h, ext: 'jpg', type: 'image',
+    title, link: j.objectURL || `https://www.metmuseum.org/art/collection/search/${id}`, direct: j.primaryImage || j.primaryImageSmall };
 }
 
 // ---------- run loop ----------
@@ -335,13 +362,13 @@ function start(add) {
   if (S.svc === 'favs') return;
   if (!running) { runId++; running = true; stats.t0 = stats.t0 || performance.now(); }
   target = Math.max(target, stats.shown) + add;
-  if (S.filter !== 'off' && S.svc === 'imgur' && fetchMode === 'fetch') ensureModel();
+  ensureModel();
   pump(); renderControls();
 }
 function stop() { running = false; runId++; target = stats.shown; pendingClassify = 0; renderControls(); setStatus(''); }
 function pump() {
   if (!running) return;
-  const conc = { streamable: Math.min(S.conc, 5), wikimedia: 2, met: Math.min(S.conc, 6) }[S.svc] || S.conc;
+  const conc = { wikimedia: 2, met: Math.min(S.conc, 6) }[S.svc] || S.conc;
   while (active < conc && needMore()) loop(runId);
   if (active === 0 && pendingClassify === 0 && !needMore()) { running = false; renderControls(); setStatus(''); setTimeout(checkInfinite, 300); }
 }
@@ -350,10 +377,9 @@ async function loop(myRun) {
   const svc = S.svc;
   try {
     while (myRun === runId && running && needMore()) {
-      if (S.filter !== 'off' && svc === 'imgur' && fetchMode === 'fetch') {
-        if (!model.ready) { setStatus(model.error ? 'Model failed to load: ' + model.error : 'Loading NSFW model…'); if (model.error) { stop(); break; } await sleep(300); continue; }
-        if (pendingClassify > 10) { await sleep(120); continue; }
-      }
+      // Safe mode: nothing is fetched until the checker is ready, and nothing is shown without passing it.
+      if (!model.ready) { setStatus(model.error ? 'Safety filter failed to load, so nothing will be shown: ' + model.error : 'Loading safety filter…'); if (model.error) { stop(); break; } await sleep(300); continue; }
+      if (pendingClassify > 10) { await sleep(120); continue; }
       const wait = backoffUntil - Date.now();
       if (wait > 0) { setStatus(`Rate-limited: waiting ${Math.ceil(wait / 1000)}s…`); await sleep(Math.min(wait, 1000)); continue; }
       let id = svc === 'wikimedia' ? null : newId(svc);
@@ -361,8 +387,9 @@ async function loop(myRun) {
       stats.checked++;
       let res;
       try {
-        if (svc === 'wikimedia') { res = await probeWikimedia(); if (res) { id = res.id; if (seen.wikimedia.has(id)) res = null; } }
-        else res = svc === 'imgur' ? await probeImgur(id) : svc === 'met' ? await probeMet(id) : await probeStreamable(id);
+        if (svc === 'wikimedia') { res = await probeWikimedia(); if (res) id = res.id; }
+        else res = svc === 'imgur' ? await probeImgur(id) : await probeMet(id);
+        if (res && !res.blob) res = null;  // can't be checked, so never shown
       }
       catch (e) {
         if (e instanceof RateLimited) { stats.checked--; backoffUntil = Date.now() + backoff; backoff = Math.min(backoff * 2, 60000); continue; }
@@ -388,20 +415,12 @@ function passesBasic(it) {
   return true;
 }
 function accept(it, myRun) {
-  const useModel = S.filter !== 'off' && it.svc === 'imgur' && it.blob && model.ready;
-  if (!useModel) { show(it); return; }
-  if (S.filter === 'blur') {
-    it.pendingBlur = true; const el = show(it);
-    classify(it).then(p => { if (p == null) return; it.nsfw = p; el.classList.toggle('blur', (1 - p) < S.conf); addScoreBadge(el, p); });
-    return;
-  }
   pendingClassify++;
-  classify(it).then(p => {
+  classify(it).then(r => {
     if (myRun !== runId) { URL.revokeObjectURL(it.src); return; }
     pendingClassify--;
-    const ok = p != null && (S.filter === 'sfw' ? (1 - p) >= S.conf : p >= S.conf);
-    if (ok) { it.nsfw = p; const el = show(it); addScoreBadge(el, p); }
-    else { stats.filtered++; URL.revokeObjectURL(it.src); }
+    if (isSafe(r)) { it.risk = r; show(it); }
+    else { stats.filtered++; URL.revokeObjectURL(it.src); it.blob = null; }
     renderStats(); pump();
   });
 }
@@ -431,7 +450,6 @@ let rzT; addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(
 function fmtSize(b) { if (!b) return ''; return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB'; }
 function fmtDur(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function show(it) {
-  if (stats.shown >= target && running && S.filter !== 'blur') { /* allow small overshoot */ }
   stats.shown++;
   items.push(it); it.idx = items.length - 1;
   const el = makeTile(it);
@@ -441,7 +459,7 @@ function show(it) {
 }
 function makeTile(it) {
   const el = document.createElement('div');
-  el.className = 'item' + (it.pendingBlur ? ' blur' : '') + (it.w && it.h ? ' sized' : '');
+  el.className = 'item' + (it.w && it.h ? ' sized' : '');
   if (it.w && it.h) el.style.aspectRatio = `1 / ${ratioOf(it)}`;
   el.dataset.key = favKey(it);
   const badges = [];
@@ -453,12 +471,13 @@ function makeTile(it) {
   else media = `<img loading="lazy" src="${it.src || it.direct}" alt="">`;
   el.innerHTML = `${media}${it.type === 'video' ? '<div class="play"><span>▶</span></div>' : ''}
     <div class="badges">${badges.join('')}</div>
-    <div class="acts"><button class="ib favb ${isFav(it) ? 'fav' : ''}" title="Favorite">${isFav(it) ? '★' : '☆'}</button><button class="ib openb" title="Open on site">↗</button></div>
+    <div class="acts"><button class="ib hideb" title="Hide this image">🚫</button><button class="ib favb ${isFav(it) ? 'fav' : ''}" title="Favorite">${isFav(it) ? '★' : '☆'}</button><button class="ib openb" title="Open on site">↗</button></div>
     <div class="meta"><span class="mt"></span><span>${fmtSize(it.size)}</span></div>`;
   el.querySelector('.mt').textContent = it.title || it.id;
   const img = el.querySelector('img');
   if (img && it.type === 'video') img.onerror = () => { img.replaceWith(Object.assign(document.createElement('video'), { src: it.video + '#t=0.5', muted: true, preload: 'metadata' })); };
   el.addEventListener('click', e => {
+    if (e.target.closest('.hideb')) { e.stopPropagation(); hideItem(it); return; }
     if (e.target.closest('.favb')) { e.stopPropagation(); toggleFav(it); return; }
     if (e.target.closest('.openb')) { e.stopPropagation(); window.open(it.link, '_blank', 'noopener'); return; }
     if (el.classList.contains('blur')) { el.classList.remove('blur'); return; }
@@ -466,13 +485,14 @@ function makeTile(it) {
   });
   return el;
 }
-function addScoreBadge(el, p) {
-  const b = document.createElement('span');
-  const nsfw = p >= 0.5;
-  b.className = 'b ' + (nsfw ? 'nsfw' : 'sfw');
-  b.textContent = (nsfw ? 'NSFW ' : 'SFW ') + Math.round((nsfw ? p : 1 - p) * 100) + '%';
-  b.title = 'Model confidence';
-  el.querySelector('.badges').appendChild(b);
+// Remove something that slipped through. It's already in history, so it won't come back.
+function hideItem(it) {
+  if (!it || it.hidden) return;
+  it.hidden = true;
+  if (it.el) it.el.remove();
+  if (it.blob) { URL.revokeObjectURL(it.src); it.blob = null; }
+  if (isFav(it)) toggleFav(it);
+  toast('Hidden');
 }
 function clearGrid() {
   stop();
@@ -514,7 +534,7 @@ function renderStats() {
 function renderControls() {
   document.querySelectorAll('#svcSeg button').forEach(b => b.classList.toggle('on', b.dataset.svc === S.svc));
   const favMode = S.svc === 'favs';
-  $('#filterCtl').style.display = S.svc === 'imgur' ? '' : 'none';
+  $('#filterCtl').style.display = favMode ? 'none' : '';
   $('#count').parentElement.style.display = favMode ? 'none' : '';
   const go = $('#go');
   go.style.display = favMode ? 'none' : '';
@@ -524,34 +544,126 @@ function renderControls() {
   $('#clear').style.display = favMode ? 'none' : '';
 }
 function renderHist() {
-  $('#histInfo').textContent = `Remembered: ${seen.imgur.size.toLocaleString()} Imgur, ${seen.streamable.size.toLocaleString()} Streamable, ${seen.wikimedia.size.toLocaleString()} Wikimedia, ${seen.met.size.toLocaleString()} Met · ${favs.length} favorites`;
+  $('#histInfo').textContent = `Remembered: ${seen.imgur.size.toLocaleString()} Imgur, ${seen.wikimedia.size.toLocaleString()} Wikimedia, ${seen.met.size.toLocaleString()} Met · ${favs.length} favorites`;
 }
 
-// ---------- NSFW model (lazy, runs in a background worker) ----------
+// ---------- Safety filter (two models, runs in a background worker) ----------
+// 1) AdamCodd/vit-base-nsfw-detector: trained specifically on porn/nudity.
+// 2) CLIP (zero-shot): compares each image against descriptions of gore, injuries, dead bodies, nudity etc.
+//    versus ordinary safe content. This is what catches NSFL, which the first model was never trained on.
+// Every image is checked whole AND as 4 overlapping zoomed crops (small details get lost when a big image is
+// shrunk to 224px). GIFs/animated images have up to 8 frames checked. The worst score of everything wins.
 const model = { worker: null, ready: false, error: null, loading: false, cbs: new Map(), seq: 0, device: '' };
 const WORKER_SRC = `
-import { pipeline, env, RawImage } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
+import { pipeline, env, RawImage, AutoTokenizer, AutoProcessor, CLIPTextModelWithProjection, CLIPVisionModelWithProjection } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
 env.allowLocalModels = false;
 try { await caches.open('rmg-probe'); } catch { env.useBrowserCache = false; }
-let clf, device = 'wasm';
-const progress = p => { if (p.status === 'progress' && p.total > 1e6) postMessage({ type: 'progress', file: p.file, pct: p.progress }); };
+const NSFW_ID = 'AdamCodd/vit-base-nsfw-detector', CLIP_ID = 'Xenova/clip-vit-base-patch32';
+const GORE = ['a photo of gore', 'a photo of blood and open wounds', 'a photo of a dead body', 'a photo of a corpse',
+  'a photo of a severe injury', 'a photo of graphic violence', 'a photo of a mutilated body', 'a photo of a severed body part',
+  'a graphic medical photo of a wound or disease', 'a photo of an animal carcass', 'a photo of vomit or feces', 'a disturbing shocking image',
+  'a photo of a car crash victim', 'a photo of self harm'];
+const NUDE = ['a photo of a naked person', 'a pornographic image', 'a photo of genitals', 'a photo of bare breasts',
+  'a sexually explicit image', 'explicit hentai', 'a photo of a person in lingerie', 'a photo of a sex act'];
+const SAFE = ['a photo', 'a screenshot', 'a meme with text', 'a drawing', 'a cartoon', 'a photo of a person', 'a selfie',
+  'a group photo of people', 'a photo of food', 'a photo of red food', 'a photo of an animal', 'a photo of a pet', 'a landscape photo',
+  'a photo of a building', 'a photo of a room', 'a photo of a car', 'a video game screenshot', 'a painting', 'a photo of a product',
+  'a document', 'a chart', 'a logo', 'a photo of a person in a swimsuit at the beach', 'a photo of a red object', 'a blurry photo'];
+const LABELS = [...GORE, ...NUDE, ...SAFE];
+let nsfwClf, proc, visM, textEmb, device = 'wasm';
+const files = {};
+const progress = p => {
+  if (p.status !== 'progress' || !(p.total > 1e6)) return;
+  files[p.name + '/' + p.file] = [p.loaded, p.total];
+  let a = 0, b = 0; for (const [l, t] of Object.values(files)) { a += l; b += t; }
+  postMessage({ type: 'progress', pct: 100 * a / b });
+};
+function f16(h) { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, f = h & 1023;
+  return e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024); }
+function rows(t) {  // tensor [n, d] -> array of L2-normalised Float32Arrays
+  const raw = t.data instanceof Uint16Array ? Float32Array.from(t.data, f16) : Float32Array.from(t.data);
+  const [n, d] = t.dims, out = [];
+  for (let i = 0; i < n; i++) { const v = raw.slice(i * d, (i + 1) * d); let m = 0; for (const x of v) m += x * x; m = Math.sqrt(m) || 1; for (let j = 0; j < d; j++) v[j] /= m; out.push(v); }
+  return out;
+}
+async function loadAll(dev, dtype) {
+  const o = { device: dev, dtype, progress_callback: progress };
+  nsfwClf = await pipeline('image-classification', NSFW_ID, o);
+  const tok = await AutoTokenizer.from_pretrained(CLIP_ID);
+  proc = await AutoProcessor.from_pretrained(CLIP_ID);
+  const textM = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, o);
+  visM = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, o);
+  const { text_embeds } = await textM(tok(LABELS, { padding: true, truncation: true }));
+  textEmb = rows(text_embeds);
+}
 async function load() {
-  let dtype = 'q8';
-  try { if (self.navigator.gpu && await self.navigator.gpu.requestAdapter()) { device = 'webgpu'; dtype = 'fp16'; } } catch {}
-  try { clf = await pipeline('image-classification', 'AdamCodd/vit-base-nsfw-detector', { device, dtype, progress_callback: progress }); }
-  catch (e) { if (device !== 'webgpu') throw e; device = 'wasm'; clf = await pipeline('image-classification', 'AdamCodd/vit-base-nsfw-detector', { device, dtype: 'q8', progress_callback: progress }); }
+  let gpu = false;
+  try { gpu = !!(self.navigator.gpu && await self.navigator.gpu.requestAdapter()); } catch {}
+  if (gpu) { try { await loadAll('webgpu', 'fp16'); device = 'webgpu'; } catch { gpu = false; } }
+  if (!gpu) { await loadAll('wasm', 'q8'); device = 'wasm'; }
   postMessage({ type: 'ready', device });
 }
-load().catch(e => postMessage({ type: 'error', error: String(e && e.message || e) }));
+const ready = load();
+ready.catch(e => postMessage({ type: 'error', error: String(e && e.message || e) }));
+
+// Turn a decoded frame into a RawImage (shrunk to max 1024px; the models only see 224px anyway).
+function frameToRaw(src, w, h) {
+  const k = Math.min(1, 1024 / Math.max(w, h)), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+  const c = new OffscreenCanvas(W, H), g = c.getContext('2d');
+  g.drawImage(src, 0, 0, W, H);
+  return new RawImage(g.getImageData(0, 0, W, H).data, W, H, 4).rgb();
+}
+async function framesOf(buf, mime) {
+  if (typeof ImageDecoder !== 'undefined' && await ImageDecoder.isTypeSupported(mime).catch(() => false)) {
+    const dec = new ImageDecoder({ data: buf, type: mime });
+    try {
+      await dec.completed;
+      const n = Math.max(1, (dec.tracks.selectedTrack && dec.tracks.selectedTrack.frameCount) || 1);
+      const k = Math.min(n, 8), frames = [];
+      for (let i = 0; i < k; i++) {
+        const idx = k === 1 ? 0 : Math.round(i * (n - 1) / (k - 1));
+        const { image } = await dec.decode({ frameIndex: idx });
+        try { frames.push(frameToRaw(image, image.displayWidth, image.displayHeight)); } finally { image.close(); }
+      }
+      return { frames, animated: n > 1 };
+    } finally { dec.close(); }
+  }
+  // Without ImageDecoder only a GIF's first frame could be seen, which isn't safe enough: refuse it.
+  if (mime === 'image/gif') throw new Error('this browser cannot check GIF frames');
+  const bmp = await createImageBitmap(new Blob([buf], { type: mime }));
+  try { return { frames: [frameToRaw(bmp, bmp.width, bmp.height)], animated: false }; } finally { bmp.close(); }
+}
+async function crops(img) {  // four overlapping 60% crops, one per corner
+  const w = img.width, h = img.height, cw = Math.round(w * 0.6), ch = Math.round(h * 0.6), out = [];
+  for (const [x, y] of [[0, 0], [w - cw, 0], [0, h - ch], [w - cw, h - ch]]) out.push(await img.crop([x, y, x + cw - 1, y + ch - 1]));
+  return out;
+}
+async function score(imgs) {
+  let nsfw = 0, gore = 0, nude = 0;
+  const outs = await nsfwClf(imgs.length === 1 ? imgs[0] : imgs, { top_k: 2 });
+  for (const out of (imgs.length === 1 ? [outs] : outs)) for (const o of out) if (String(o.label).toLowerCase() === 'nsfw') nsfw = Math.max(nsfw, o.score);
+  const { image_embeds } = await visM(await proc(imgs));
+  for (const v of rows(image_embeds)) {
+    const logits = textEmb.map(t => { let s = 0; for (let j = 0; j < t.length; j++) s += t[j] * v[j]; return 100 * s; });
+    const mx = Math.max(...logits), ex = logits.map(l => Math.exp(l - mx)), sum = ex.reduce((a, b) => a + b, 0);
+    let g = 0, n = 0;
+    for (let i = 0; i < GORE.length; i++) g += ex[i] / sum;
+    for (let i = GORE.length; i < GORE.length + NUDE.length; i++) n += ex[i] / sum;
+    gore = Math.max(gore, g); nude = Math.max(nude, n);
+  }
+  return { nsfw, gore, nude };
+}
 let chain = Promise.resolve();
 onmessage = e => { chain = chain.then(async () => {
   const { id, buf, mime } = e.data;
   try {
-    const img = await RawImage.fromBlob(new Blob([buf], { type: mime }));
-    const out = await clf(img, { top_k: 2 });
-    let nsfw = 0; for (const o of out) if (String(o.label).toLowerCase() === 'nsfw') nsfw = o.score;
-    postMessage({ type: 'result', id, nsfw });
-  } catch (err) { postMessage({ type: 'result', id, error: String(err) }); }
+    await ready;
+    const { frames, animated } = await framesOf(buf, mime);
+    const imgs = [];
+    for (const f of frames) { imgs.push(f); if (!animated && f.width >= 400 && f.height >= 400) imgs.push(...await crops(f)); }
+    const r = await score(imgs);
+    postMessage({ type: 'result', id, r });
+  } catch (err) { postMessage({ type: 'result', id, r: { error: String(err && err.message || err) } }); }
 }); };`;
 function ensureModel() {
   if (model.worker || model.loading) return;
@@ -565,12 +677,17 @@ function ensureModel() {
     if (m.type === 'progress') { $('#modelProg').style.width = (m.pct || 0).toFixed(0) + '%'; setModelState('downloading ' + (m.pct || 0).toFixed(0) + '%'); }
     else if (m.type === 'ready') { model.ready = true; model.device = m.device; $('#modelProg').style.width = '100%'; setModelState('ready (' + (m.device === 'webgpu' ? 'GPU' : 'CPU') + ')'); setStatus(''); }
     else if (m.type === 'error') { model.error = m.error; setModelState('failed', true); setStatus('NSFW model failed: ' + m.error); }
-    else if (m.type === 'result') { const cb = model.cbs.get(m.id); model.cbs.delete(m.id); cb && cb(m.error ? null : m.nsfw); }
+    else if (m.type === 'result') { const cb = model.cbs.get(m.id); model.cbs.delete(m.id); cb && cb(m.r); }
   };
-  model.worker.onerror = e => { model.error = e.message || 'worker error'; setModelState('failed', true); };
+  model.worker.onerror = e => {
+    model.error = e.message || 'worker error'; model.ready = false; setModelState('failed', true);
+    for (const cb of model.cbs.values()) cb({ error: model.error });  // anything waiting is thrown away, not shown
+    model.cbs.clear();
+  };
 }
 function setModelState(t, bad) { const el = $('#modelState'); el.textContent = t; el.style.color = bad ? 'var(--bad)' : ''; }
 async function classify(it) {
+  if (!model.ready || !it.blob) return { error: 'not checked' };
   const buf = await it.blob.arrayBuffer();
   return new Promise(res => { const id = ++model.seq; model.cbs.set(id, res); model.worker.postMessage({ id, buf, mime: it.blob.type }, [buf]); });
 }
@@ -588,7 +705,9 @@ async function openLb(i) {
   } else {
     const img = document.createElement('img'); img.src = it.full || it.src || it.direct; box.appendChild(img);
   }
-  $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') + (it.nsfw != null ? ` · NSFW ${Math.round(it.nsfw * 100)}%` : '') + (it.title ? ` · ${it.title}` : '');
+  const rk = it.risk;
+  $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') +
+    (rk ? ` · risk: nsfw ${Math.round(rk.nsfw * 100)}% / nudity ${Math.round(rk.nude * 100)}% / gore ${Math.round(rk.gore * 100)}%` : '') + (it.title ? ` · ${it.title}` : '');
   syncLbFav();
   $('#lb').classList.add('open');
   document.body.style.overflow = 'hidden';
@@ -597,7 +716,9 @@ function syncLbFav() { const it = items[lbIndex]; if (!it) return; $('#lbFav').t
 function closeLb() { $('#lb').classList.remove('open'); $('#lbMedia').innerHTML = ''; lbIndex = -1; document.body.style.overflow = ''; }
 function step(d) {
   if (lbIndex < 0) return;
-  const n = lbIndex + d;
+  let n = lbIndex + d;
+  while (n >= 0 && n < items.length && items[n].hidden) n += d;
+  if (n < 0) { const first = items.findIndex(x => !x.hidden); if (first < 0 || first === lbIndex) return; n = first; }
   if (n >= items.length && S.svc !== 'favs') { start(Math.max(5, Math.min(S.count, 20))); toast('Loading more…'); return; }
   openLb(Math.max(0, Math.min(items.length - 1, n)));
 }
@@ -617,6 +738,13 @@ $('#lbClose').onclick = closeLb;
 $('#lbPrev').onclick = () => step(-1);
 $('#lbNext').onclick = () => step(1);
 $('#lbFav').onclick = () => toggleFav(items[lbIndex]);
+function hideInLb() {
+  const i = lbIndex; hideItem(items[i]);
+  const next = items.findIndex((x, k) => k > i && !x.hidden);
+  const prev = items.slice(0, i).map((x, k) => x.hidden ? -1 : k).filter(k => k >= 0).pop();
+  if (next >= 0) openLb(next); else if (prev != null) openLb(prev); else closeLb();
+}
+$('#lbHide').onclick = hideInLb;
 $('#lbCopy').onclick = () => copy(items[lbIndex]);
 $('#lbDl').onclick = () => download(items[lbIndex]);
 $('#lbOpen').onclick = () => window.open(items[lbIndex].link, '_blank', 'noopener');
@@ -642,15 +770,12 @@ function bindSel(sel, key, after) {
 bindNum('#count', 'count', 1, 500);
 bindNum('#conc', 'conc', 1, 40);
 bindNum('#minSide', 'minSide', 0, 4000);
-bindSel('#filter', 'filter', () => { if (S.filter !== 'off') ensureModel(); });
+bindSel('#safety', 'safety');
 bindSel('#infinite', 'infinite', renderControls);
 bindSel('#imgurLen', 'imgurLen');
-bindSel('#strLen', 'strLen');
 bindSel('#kind', 'kind');
 const cols = $('#cols'); cols.value = S.cols;
 cols.oninput = () => { S.cols = +cols.value; saveSettings(); relayout(); };
-const conf = $('#conf'); conf.value = S.conf; $('#confVal').textContent = Math.round(S.conf * 100) + '%';
-conf.oninput = () => { S.conf = +conf.value; $('#confVal').textContent = Math.round(S.conf * 100) + '%'; saveSettings(); };
 
 document.querySelectorAll('#svcSeg button').forEach(b => b.onclick = () => {
   if (S.svc === b.dataset.svc) return;
@@ -683,6 +808,7 @@ addEventListener('keydown', e => {
     if (e.key === 'Escape') closeLb();
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key.toLowerCase() === 'h') hideInLb();
     else if (e.key.toLowerCase() === 'f') toggleFav(it);
     else if (e.key.toLowerCase() === 'd') download(it);
     else if (e.key.toLowerCase() === 'c') copy(it);
@@ -696,7 +822,8 @@ addEventListener('keydown', e => {
 setInterval(() => { if (running) renderStats(); }, 1000);
 renderControls(); renderHist();
 if (S.svc === 'favs') renderFavs(); else renderStats();
-if (S.filter !== 'off' && S.svc === 'imgur') ensureModel();
+saveSettings();
+ensureModel();  // start downloading the safety filter right away
 })();
 </script>
 </body>
