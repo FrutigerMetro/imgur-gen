@@ -302,7 +302,7 @@ async function fetchBlob(url, noRedirect) {
   catch {
     // No answer at all. After lots of guesses Imgur can block a connection for a while, and the browser just
     // sees failed requests. Many in a row = pause and retry slowly, instead of silently guessing into a wall.
-    if (++netFailStreak >= 25) { netFailStreak = 0; netBlocked(); }
+    if (Date.now() >= backoffUntil && ++netFailStreak >= (blockedMode ? 8 : 25)) { netFailStreak = 0; netBlocked(); }  // stragglers from before a pause don't count
     return null;
   }
   netFailStreak = 0;
