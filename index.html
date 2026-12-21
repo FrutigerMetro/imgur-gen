@@ -131,7 +131,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
       <h3>Safety filter (always on)</h3>
       <p class="help" style="margin-top:0">Nothing is shown until it has been checked. Two AI models look at every image: one trained to spot porn and nudity, and CLIP, which also catches gore, blood, injuries, dead bodies and other disturbing content. Large images are also checked in four zoomed-in pieces, so small details aren't missed. GIFs are checked frame by frame, not just the first frame. If an image can't be checked for any reason, it is thrown away rather than shown.</p>
       <p class="help"><b>Strict</b> is the default. <b>Very strict</b> and <b>Maximum</b> throw out more borderline images, including some harmless ones. If something still gets through, press 🚫 on it (or <kbd>H</kbd> in the viewer) to remove it right away.</p>
-      <p class="help">The models (~700 MB in total) download the first time, then load from your browser's cache. Status: <span id="modelState" class="pill">not loaded</span></p>
+      <p class="help">The models (about 1 GB with a GPU, ~700 MB without) download the first time, then load from your browser's cache. Without a GPU each check is much slower. Status: <span id="modelState" class="pill">not loaded</span></p>
       <div class="prog"><i id="modelProg"></i></div>
     </div>
     <div class="card">
@@ -608,11 +608,12 @@ async function textEmbeddings(o) {
 async function load() {
   let gpu = false;
   try { gpu = !!(self.navigator.gpu && await self.navigator.gpu.requestAdapter()); } catch {}
-  nsfwClf = await pipeline('image-classification', NSFW_ID, { device: 'wasm', dtype: 'q8', progress_callback: progress });
   proc = await AutoProcessor.from_pretrained(CLIP_ID);
   for (const dev of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
     try {
       const o = { device: dev, dtype: 'fp32', progress_callback: progress };
+      // GPU: full precision (fast). CPU: q8 matches full precision and is ~4x smaller/faster.
+      nsfwClf = await pipeline('image-classification', NSFW_ID, dev === 'webgpu' ? o : { device: 'wasm', dtype: 'q8', progress_callback: progress });
       textEmb = await textEmbeddings(o);
       visM = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, o);
       device = dev; break;
