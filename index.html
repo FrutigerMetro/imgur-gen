@@ -258,9 +258,9 @@ function rateLimited() {
   backoff = Math.min(backoff * 2, 30000);
 }
 function rateOk() {
-  if (++okStreak < 50) return;
+  if (++okStreak < 30) return;
   okStreak = 0; backoff = Math.max(1000, backoff * 0.7);
-  if (liveConc != null && liveConc < S.conc) { liveConc++; pump(); }
+  if (liveConc != null && liveConc < S.conc) { liveConc = Math.min(S.conc, liveConc + Math.max(1, Math.ceil(liveConc / 4))); pump(); }
 }
 let pendingClassify = 0;
 let fetchFails = 0;
