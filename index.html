@@ -743,7 +743,7 @@ onmessage = e => { chain = chain.then(async () => {
 model.lastActivity = 0; model.restartTimes = [];
 setInterval(() => {
   if (!model.ready || !model.cbs.size) return;
-  const limit = model.device === 'webgpu' ? 45000 : 150000;
+  const limit = model.device === 'webgpu' ? 30000 : 150000;
   if (Date.now() - model.lastActivity > limit) restartModel('the safety checker stopped responding');
 }, 5000);
 function restartModel(reason) {
