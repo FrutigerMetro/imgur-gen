@@ -116,8 +116,9 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
     <div class="card">
       <h3>Finding</h3>
       <div class="row"><label>Keep loading as I scroll</label><input type="checkbox" id="infinite"></div>
-      <div class="row"><label>Parallel checks</label><input type="number" id="conc" min="1" max="40"></div>
-      <div class="row"><label>Imgur code length</label><select id="imgurLen"><option value="5">5 (old, ~40% hit)</option><option value="7">7 (new, very rare)</option><option value="mix">Mix (mostly 5)</option></select></div>
+      <div class="row"><label>Parallel checks</label><input type="number" id="conc" min="1" max="60"></div>
+      <div class="row"><label>Imgur years</label><select id="imgurLen"><option value="all">All years (even spread)</option><option value="5">2011–2013 only (fast)</option><option value="7">2014 to now only (slower)</option></select></div>
+      <p class="help">Old Imgur links have 5-character codes (2011–2013) and about 1 in 4 guesses works. Newer links have 7 characters, and only about 1 in 270 guesses works, so newer images take longer to find. <b>All years</b> keeps old images to about 1 in 5 so every year gets a fair share. The year is shown on each image.</p>
       <p class="help">Imgur codes are random guesses, checked many at once. Lower this if you start getting rate-limited.</p>
     </div>
     <div class="card">
@@ -180,8 +181,10 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('rmg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('rmg.' + k, JSON.stringify(v)); } catch (e) { console.warn('storage', e); } }
 };
-const DEFAULTS = { svc: 'imgur', count: 30, safety: 'strict', infinite: true, conc: 12, imgurLen: '5', strLen: '4', kind: 'all', minSide: 100, cols: 5 };
+const DEFAULTS = { svc: 'imgur', count: 30, safety: 'strict', infinite: true, conc: 24, imgurLen: 'all', strLen: '4', kind: 'all', minSide: 100, cols: 5 };
 const S = Object.assign({}, DEFAULTS, store.get('settings', {}));
+if (!['all', '5', '7'].includes(S.imgurLen) || !store.get('yearsV2', false)) { S.imgurLen = 'all'; store.set('yearsV2', true); }  // one-time switch to the new default
+if (S.conc === 12) S.conc = 24;  // old default; newer images need more parallel guesses
 // Safe mode: Streamable (unscannable random videos) is gone, and the old filter/blur/NSFW-only settings no longer exist.
 if (!['imgur', 'wikimedia', 'met', 'favs'].includes(S.svc)) S.svc = 'imgur';
 if (!['strict', 'very', 'max'].includes(S.safety)) S.safety = 'strict';
@@ -224,7 +227,7 @@ const favKey = it => it.svc + ':' + it.id;
 const isFav = it => favs.some(f => favKey(f) === favKey(it));
 function toggleFav(it) {
   if (isFav(it)) favs = favs.filter(f => favKey(f) !== favKey(it));
-  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, w: it.w, h: it.h, src: it.svc === 'imgur' ? null : it.src, full: it.full || null, title: it.title || '', type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
+  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, w: it.w, h: it.h, src: it.svc === 'imgur' ? null : it.src, full: it.full || null, title: it.title || '', date: it.date || null, type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
   store.set('favs', favs);
   document.querySelectorAll(`.item[data-key="${favKey(it)}"] .favb`).forEach(b => { b.classList.toggle('fav', isFav(it)); b.textContent = isFav(it) ? '★' : '☆'; });
   toast(isFav(it) ? 'Added to favorites' : 'Removed from favorites');
@@ -232,7 +235,15 @@ function toggleFav(it) {
 }
 
 // ---------- state ----------
-const stats = { checked: 0, found: 0, shown: 0, filtered: 0, t0: 0 };
+const stats = { checked: 0, found: 0, foundOld: 0, shown: 0, filtered: 0, t0: 0 };
+// "All years": 5-char codes are all 2011–2013 and hit ~25% of the time; 7-char codes cover 2014–now but hit ~0.4%.
+// Keep old images to ~20% (about 3 of the ~16 years) so they don't swamp everything else.
+const OLD_SHARE = 0.2;
+let oldInflight = 0;
+function pickImgurLen() {
+  if (S.imgurLen !== 'all') return +S.imgurLen;
+  return (stats.foundOld + oldInflight * 0.25) < OLD_SHARE * (stats.found + 1) ? 5 : 7;
+}
 let items = [];           // displayed items (lightbox order)
 let runId = 0, running = false, target = 0, active = 0, backoffUntil = 0, backoff = 1000;
 let pendingClassify = 0;
@@ -243,13 +254,11 @@ const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const LOWER = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const rand = n => { const a = new Uint32Array(n); crypto.getRandomValues(a); return a; };
 function randomCode(chars, len) { let s = ''; for (const v of rand(len)) s += chars[v % chars.length]; return s; }
-function newId(svc) {
+function newId(svc, len) {
   for (let i = 0; i < 1000; i++) {
     let id;
-    if (svc === 'imgur') {
-      const len = S.imgurLen === 'mix' ? (Math.random() < 0.9 ? 5 : 7) : +S.imgurLen;
-      id = randomCode(ALNUM, len);
-    } else if (svc === 'met') id = String(1 + Math.floor(Math.random() * 900000));
+    if (svc === 'imgur') id = randomCode(ALNUM, len || 5);
+    else if (svc === 'met') id = String(1 + Math.floor(Math.random() * 900000));
     else id = randomCode(LOWER, +S.strLen);
     if (!seen[svc].has(id)) return id;
   }
@@ -276,19 +285,23 @@ async function fetchBlob(url) {
   if (!r.ok) return null;
   const blob = await r.blob();
   if (!(blob.type || '').startsWith('image/')) return null;
-  return { blob, finalUrl: r.url };
+  return { blob, finalUrl: r.url, lastModified: r.headers.get('last-modified') };
 }
 
 async function probeImgur(id) {
-  const got = await fetchBlob(`https://i.imgur.com/${id}.jpg`);
+  if (id.length === 5) oldInflight++;
+  let got;
+  try { got = await fetchBlob(`https://i.imgur.com/${id}.jpg`); }
+  finally { if (id.length === 5) oldInflight--; }
   if (!got || /removed\.png/.test(got.finalUrl)) return null;
   const { blob } = got;
+  const date = got.lastModified ? new Date(got.lastModified) : null;  // Imgur sends the upload date here
   const type = blob.type || 'image/jpeg';
   const src = URL.createObjectURL(blob);
   const d = await imgDims(src);
   if (!d || (d.w === 161 && d.h === 81)) { URL.revokeObjectURL(src); return null; }
   const ext = EXT[type] || 'jpg';
-  return { svc: 'imgur', id, src, blob, w: d.w, h: d.h, size: blob.size, ext,
+  return { svc: 'imgur', id, src, blob, w: d.w, h: d.h, size: blob.size, ext, date: date && !isNaN(date) ? date.toISOString() : null,
     type: type === 'image/gif' ? 'gif' : 'image', link: `https://imgur.com/${id}`, direct: `https://i.imgur.com/${id}.${ext}` };
 }
 
@@ -383,8 +396,8 @@ async function loop(myRun) {
       if (pendingClassify > 10) { await sleep(120); continue; }
       const wait = backoffUntil - Date.now();
       if (wait > 0) { setStatus(`Rate-limited: waiting ${Math.ceil(wait / 1000)}s…`); await sleep(Math.min(wait, 1000)); continue; }
-      let id = svc === 'wikimedia' ? null : newId(svc);
-      if (svc !== 'wikimedia' && !id) { setStatus('You have checked almost every code of this length. Try another length.'); stop(); break; }
+      let id = svc === 'wikimedia' ? null : newId(svc, svc === 'imgur' ? pickImgurLen() : 0);
+      if (svc !== 'wikimedia' && !id) { setStatus('You have checked almost every old code. Switch Imgur years to include newer ones.'); stop(); break; }
       stats.checked++;
       let res;
       try {
@@ -401,6 +414,7 @@ async function loop(myRun) {
       if (id) markSeen(svc, id);
       if (!res) { renderStats(); continue; }
       stats.found++;
+      if (svc === 'imgur' && id.length === 5) stats.foundOld++;
       if (!passesBasic(res)) { stats.filtered++; if (res.blob) URL.revokeObjectURL(res.src); renderStats(); continue; }
       if (!needMore()) { seen[svc].delete(id); if (res.blob) URL.revokeObjectURL(res.src); break; } // extra hit from a parallel check: keep it for next time
       accept(res, myRun);
@@ -464,6 +478,7 @@ function makeTile(it) {
   if (it.w && it.h) el.style.aspectRatio = `1 / ${ratioOf(it)}`;
   el.dataset.key = favKey(it);
   const badges = [];
+  if (it.date) badges.push(`<span class="b" title="Uploaded ${new Date(it.date).toLocaleDateString()}">${new Date(it.date).getFullYear()}</span>`);
   if (it.type === 'gif') badges.push('<span class="b">GIF</span>');
   if (it.type === 'video') badges.push(`<span class="b">▶ ${fmtDur(it.duration)}</span>`);
   if ((it.svc === 'imgur' || it.svc === 'wikimedia') && it.w) badges.push(`<span class="b">${it.w}×${it.h}</span>`);
@@ -499,7 +514,7 @@ function clearGrid() {
   stop();
   for (const it of items) if (it.blob) URL.revokeObjectURL(it.src);
   items = []; buildCols(); target = 0;
-  Object.assign(stats, { checked: 0, found: 0, shown: 0, filtered: 0, t0: 0 });
+  Object.assign(stats, { checked: 0, found: 0, foundOld: 0, shown: 0, filtered: 0, t0: 0 });
   $('#empty').style.display = S.svc === 'favs' ? 'none' : '';
   renderStats();
 }
@@ -726,7 +741,7 @@ async function openLb(i) {
     const img = document.createElement('img'); img.src = it.full || it.src || it.direct; box.appendChild(img);
   }
   const rk = it.risk;
-  $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') +
+  $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.date ? ` · uploaded ${new Date(it.date).toLocaleDateString()}` : '') + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') +
     (rk ? ` · risk: nsfw ${Math.round(rk.nsfw * 100)}% / nudity ${Math.round(rk.nude * 100)}% / gore ${Math.round(rk.gore * 100)}%` : '') + (it.title ? ` · ${it.title}` : '');
   syncLbFav();
   $('#lb').classList.add('open');
@@ -788,7 +803,7 @@ function bindSel(sel, key, after) {
   if (el.type === 'checkbox') el.checked = !!S[key];
 }
 bindNum('#count', 'count', 1, 500);
-bindNum('#conc', 'conc', 1, 40);
+bindNum('#conc', 'conc', 1, 60);
 bindNum('#minSide', 'minSide', 0, 4000);
 bindSel('#safety', 'safety');
 bindSel('#infinite', 'infinite', renderControls);
