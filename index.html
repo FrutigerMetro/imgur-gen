@@ -188,7 +188,7 @@ if (!['strict', 'very', 'max'].includes(S.safety)) S.safety = 'strict';
 delete S.filter; delete S.conf;
 
 // Highest risk allowed for each level. nsfw = porn/nudity model; nude/gore = CLIP's check.
-// Tuned on random Wikimedia images: Strict wrongly throws out ~3% of normal images, Very strict ~10%, Maximum ~25%.
+// Tuned on random Wikimedia images: Strict throws out ~5% of normal images, Very strict ~15%, Maximum ~30%.
 const LIMITS = {
   strict: { nsfw: 0.20, nude: 0.92, gore: 0.92 },
   very:   { nsfw: 0.10, nude: 0.82, gore: 0.82 },
