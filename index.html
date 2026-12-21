@@ -246,6 +246,22 @@ function pickImgurLen() {
 }
 let items = [];           // displayed items (lightbox order)
 let runId = 0, running = false, target = 0, active = 0, backoffUntil = 0, backoff = 1000;
+// Speed control: when the site says "too many requests", halve the number of parallel checks and pause once
+// (with a bit of randomness so checks don't all restart together). Speed back up slowly while things go fine.
+let liveConc = null, okStreak = 0;
+const curConc = () => Math.max(1, Math.min(S.conc, liveConc == null ? S.conc : liveConc));
+function rateLimited() {
+  stats.limited = (stats.limited || 0) + 1;
+  if (Date.now() < backoffUntil) return;  // already pausing: one hit is enough, don't stack them
+  liveConc = Math.max(2, Math.floor(curConc() / 2)); okStreak = 0;
+  backoffUntil = Date.now() + backoff + Math.random() * 1500;
+  backoff = Math.min(backoff * 2, 30000);
+}
+function rateOk() {
+  if (++okStreak < 50) return;
+  okStreak = 0; backoff = Math.max(1000, backoff * 0.7);
+  if (liveConc != null && liveConc < S.conc) { liveConc++; pump(); }
+}
 let pendingClassify = 0;
 let fetchFails = 0;
 
@@ -274,14 +290,17 @@ function imgDims(src) {
 }
 
 // Download an image as a blob so it can be safety-checked. Anything that can't be downloaded is skipped, never shown unchecked.
-async function fetchBlob(url) {
+async function fetchBlob(url, noRedirect) {
   let r;
-  try { r = await fetch(url, { referrerPolicy: 'no-referrer' }); }
+  try { r = await fetch(url, { referrerPolicy: 'no-referrer', redirect: noRedirect ? 'manual' : 'follow' }); }
   catch {
     if (++fetchFails >= 8 && stats.found === 0) { setStatus('Your browser is blocking image downloads, so images can\'t be safety-checked. Nothing will be shown.'); stop(); }
     return null;
   }
   if (r.status === 429) throw new RateLimited();
+  rateOk();
+  // Imgur answers a code that doesn't exist with a redirect to removed.png. Not following it halves the requests per miss.
+  if (r.type === 'opaqueredirect') return null;
   if (!r.ok) return null;
   const blob = await r.blob();
   if (!(blob.type || '').startsWith('image/')) return null;
@@ -291,7 +310,7 @@ async function fetchBlob(url) {
 async function probeImgur(id) {
   if (id.length === 5) oldInflight++;
   let got;
-  try { got = await fetchBlob(`https://i.imgur.com/${id}.jpg`); }
+  try { got = await fetchBlob(`https://i.imgur.com/${id}.jpg`, true); }
   finally { if (id.length === 5) oldInflight--; }
   if (!got || /removed\.png/.test(got.finalUrl)) return null;
   const { blob } = got;
@@ -382,7 +401,7 @@ function start(add) {
 function stop() { running = false; runId++; target = stats.shown; pendingClassify = 0; renderControls(); setStatus(''); }
 function pump() {
   if (!running) return;
-  const conc = { wikimedia: 2, met: Math.min(S.conc, 6) }[S.svc] || S.conc;
+  const conc = { wikimedia: 2, met: Math.min(curConc(), 6) }[S.svc] || curConc();
   while (active < conc && needMore()) loop(runId);
   if (active === 0 && pendingClassify === 0 && !needMore()) { running = false; renderControls(); setStatus(''); setTimeout(checkInfinite, 300); }
 }
@@ -394,8 +413,10 @@ async function loop(myRun) {
       // Safe mode: nothing is fetched until the checker is ready, and nothing is shown without passing it.
       if (!model.ready) { setStatus(model.error ? 'Safety filter failed to load, so nothing will be shown: ' + model.error : 'Loading safety filter…'); if (model.error) { stop(); break; } await sleep(300); continue; }
       if (pendingClassify > 10) { await sleep(120); continue; }
+      if (active > curConc()) break;  // speed was lowered: this extra parallel check stops
       const wait = backoffUntil - Date.now();
-      if (wait > 0) { setStatus(`Rate-limited: waiting ${Math.ceil(wait / 1000)}s…`); await sleep(Math.min(wait, 1000)); continue; }
+      if (wait > 0) { setStatus(`Site asked us to slow down: pausing ${Math.ceil(wait / 1000)}s, then continuing with ${curConc()} parallel checks`); await sleep(Math.min(wait, 1000) + Math.random() * 200); continue; }
+      if (statusMsg.startsWith('Site asked')) setStatus('');
       let id = svc === 'wikimedia' ? null : newId(svc, svc === 'imgur' ? pickImgurLen() : 0);
       if (svc !== 'wikimedia' && !id) { setStatus('You have checked almost every old code. Switch Imgur years to include newer ones.'); stop(); break; }
       stats.checked++;
@@ -406,10 +427,9 @@ async function loop(myRun) {
         if (res && !res.blob) res = null;  // can't be checked, so never shown
       }
       catch (e) {
-        if (e instanceof RateLimited) { stats.checked--; backoffUntil = Date.now() + backoff; backoff = Math.min(backoff * 2, 60000); continue; }
+        if (e instanceof RateLimited) { stats.checked--; rateLimited(); if (active > curConc()) break; continue; }
         res = null;
       }
-      backoff = Math.max(1000, backoff * 0.9);
       if (myRun !== runId) { if (res && res.blob) URL.revokeObjectURL(res.src); break; }
       if (id) markSeen(svc, id);
       if (!res) { renderStats(); continue; }
