@@ -96,6 +96,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
       <button data-svc="imgur">Imgur</button>
       <button data-svc="wikimedia" title="Random files from Wikimedia Commons: photos, maps, scans, historic images">Wikimedia</button>
       <button data-svc="met" title="Random artworks from the Metropolitan Museum of Art">The Met</button>
+      <button data-svc="flickr" title="Random photos from Flickr, picked by random topic or year">Flickr</button>
       <button data-svc="favs">★ Favorites</button>
     </div>
     <span class="ctl" title="How many to find per click">Count <input type="number" id="count" min="1" max="500"></span>
@@ -148,7 +149,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2p
   <div id="grid"></div>
   <div class="empty" id="empty">
     <h2>Press Load or hit <kbd>Enter</kbd></h2>
-    <p>This page pulls random images from Imgur, Wikimedia Commons and The Met museum. Click anything to open it full size. In the viewer, use <kbd>←</kbd> <kbd>→</kbd> to move, <kbd>F</kbd> to favorite, <kbd>H</kbd> to hide, <kbd>D</kbd> to download, <kbd>C</kbd> to copy the link and <kbd>Esc</kbd> to close.</p>
+    <p>This page pulls random images from Imgur, Wikimedia Commons, The Met museum and Flickr. Click anything to open it full size. In the viewer, use <kbd>←</kbd> <kbd>→</kbd> to move, <kbd>F</kbd> to favorite, <kbd>H</kbd> to hide, <kbd>D</kbd> to download, <kbd>C</kbd> to copy the link and <kbd>Esc</kbd> to close.</p>
     <p style="color:var(--good)">🛡 Safe mode: every image is checked for nudity and gore before it appears. No filter is perfect, so if anything bad slips through, hit 🚫 (or <kbd>H</kbd>) to get rid of it.</p>
   </div>
   <div id="sentinel"></div>
@@ -186,7 +187,7 @@ const S = Object.assign({}, DEFAULTS, store.get('settings', {}));
 if (!['all', '5', '7'].includes(S.imgurLen) || !store.get('yearsV2', false)) { S.imgurLen = 'all'; store.set('yearsV2', true); }  // one-time switch to the new default
 if (S.conc === 12) S.conc = 24;  // old default; newer images need more parallel guesses
 // Safe mode: Streamable (unscannable random videos) is gone, and the old filter/blur/NSFW-only settings no longer exist.
-if (!['imgur', 'wikimedia', 'met', 'favs'].includes(S.svc)) S.svc = 'imgur';
+if (!['imgur', 'wikimedia', 'met', 'flickr', 'favs'].includes(S.svc)) S.svc = 'imgur';
 if (!['strict', 'very', 'max'].includes(S.safety)) S.safety = 'strict';
 delete S.filter; delete S.conf;
 
@@ -207,7 +208,7 @@ const BAD_TITLE = /\b(nude|nudes|nudity|naked|penis|penile|vagina|vaginal|vulva|
 const saveSettings = () => store.set('settings', S);
 
 const MAX_SEEN = 150000;
-const SVCS = ['imgur', 'streamable', 'wikimedia', 'met'];
+const SVCS = ['imgur', 'streamable', 'wikimedia', 'met', 'flickr'];
 const seen = Object.fromEntries(SVCS.map(k => [k, new Set(store.get('seen.' + k, []))]));
 let seenDirty = false;
 function markSeen(svc, id) { seen[svc].add(id); seenDirty = true; }
@@ -227,7 +228,7 @@ const favKey = it => it.svc + ':' + it.id;
 const isFav = it => favs.some(f => favKey(f) === favKey(it));
 function toggleFav(it) {
   if (isFav(it)) favs = favs.filter(f => favKey(f) !== favKey(it));
-  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, w: it.w, h: it.h, src: it.svc === 'imgur' ? null : it.src, full: it.full || null, title: it.title || '', date: it.date || null, type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
+  else favs.unshift({ svc: it.svc, id: it.id, ext: it.ext, w: it.w, h: it.h, src: it.svc === 'imgur' ? null : (it.remote || (String(it.src).startsWith('blob:') ? (it.full || it.direct) : it.src)), full: it.full || null, title: it.title || '', date: it.date || null, type: it.type, link: it.link, direct: it.direct, thumb: it.thumb || null, added: Date.now() });
   store.set('favs', favs);
   document.querySelectorAll(`.item[data-key="${favKey(it)}"] .favb`).forEach(b => { b.classList.toggle('fav', isFav(it)); b.textContent = isFav(it) ? '★' : '☆'; });
   toast(isFav(it) ? 'Added to favorites' : 'Removed from favorites');
@@ -375,7 +376,68 @@ async function probeWikimedia() {
   if (BAD_TITLE.test(it.title)) { markSeen('wikimedia', it.id); stats.filtered++; return null; }
   const got = await fetchBlob(it.src);
   if (!got) return null;
-  it.blob = got.blob; it.src = URL.createObjectURL(got.blob);
+  it.remote = it.src; it.blob = got.blob; it.src = URL.createObjectURL(got.blob);
+  return it;
+}
+
+// Flickr: the public feed needs no account but gives only the 20 newest photos for a tag, so each request
+// uses a random topic or year to spread things out. Flickr's API can't be read with fetch() from another
+// site, so the feed is loaded as a script (JSONP). The photos themselves are downloaded normally and go
+// through the safety filter like everything else.
+const FLICKR_TAGS = ('dog cat bird flower tree beach mountain lake river sunset sky clouds snow rain city street building bridge ' +
+  'car train bus bicycle boat airplane food coffee cake pizza bread fruit garden park forest field farm horse cow sheep ' +
+  'insect butterfly bee fish ocean waves desert rocks cave castle church museum statue art graffiti sign shop market ' +
+  'kitchen room window door chair book music guitar piano concert festival parade toy lego game computer phone camera ' +
+  'vintage old retro night lights neon fireworks christmas halloween winter spring summer autumn macro texture pattern ' +
+  'architecture landscape portrait family friends wedding party school library travel vacation road highway mountains ' +
+  'island lighthouse harbor zoo aquarium wildlife squirrel rabbit duck owl frog snake turtle mushroom moss leaves')
+  .split(' ');
+const flickrTag = () => {
+  const r = Math.random();
+  if (r < 0.2) return '';                                                    // newest uploads
+  if (r < 0.45) return String(2004 + Math.floor(Math.random() * (new Date().getFullYear() - 2003)));  // a random year
+  return FLICKR_TAGS[Math.floor(Math.random() * FLICKR_TAGS.length)];
+};
+function jsonp(url, ms = 15000) {
+  return new Promise((res, rej) => {
+    const cb = 'flk' + Math.random().toString(36).slice(2);
+    const s = document.createElement('script');
+    const done = () => { clearTimeout(t); delete window[cb]; s.remove(); };
+    const t = setTimeout(() => { done(); rej(new Error('timeout')); }, ms);
+    window[cb] = d => { done(); res(d); };
+    s.onerror = () => { done(); rej(new Error('could not load')); };
+    s.src = url + '&jsoncallback=' + cb;
+    document.head.appendChild(s);
+  });
+}
+let flickrBuf = [], flickrFill = null;
+async function fetchFlickr() {
+  const tag = flickrTag();
+  let d;
+  try { d = await jsonp('https://api.flickr.com/services/feeds/photos_public.gne?format=json&lang=en-us' + (tag ? '&tags=' + encodeURIComponent(tag) : '')); }
+  catch { await sleep(2000); return; }
+  for (const item of (d && d.items) || []) {
+    const m = item.media && item.media.m, id = (String(item.link).match(/\/(\d+)\/?$/) || [])[1];
+    if (!m || !id || !/^https:\/\/live\.staticflickr\.com\//.test(m)) continue;
+    const taken = new Date(item.date_taken);
+    flickrBuf.push({ svc: 'flickr', id, small: m, src: m.replace('_m.', '_z.'), full: m.replace('_m.', '_b.'), direct: m.replace('_m.', '_b.'),
+      ext: 'jpg', type: 'image', title: item.title || '', tags: item.tags || '', link: item.link,
+      date: !isNaN(taken) && taken.getFullYear() >= 1990 && taken <= new Date() ? taken.toISOString() : null });
+  }
+  flickrBuf.sort(() => Math.random() - 0.5);
+}
+async function probeFlickr() {
+  if (!flickrBuf.length) { flickrFill = flickrFill || fetchFlickr().finally(() => { flickrFill = null; }); await flickrFill; }
+  const it = flickrBuf.shift();
+  if (!it || seen.flickr.has(it.id)) return null;
+  if (BAD_TITLE.test(it.title + ' ' + it.tags)) { markSeen('flickr', it.id); stats.filtered++; return null; }
+  let got = await fetchBlob(it.src);
+  if (!got || /unavailable/.test(got.finalUrl)) got = await fetchBlob(it.small);  // older photos may lack the 640px size
+  if (!got || /unavailable/.test(got.finalUrl)) return null;
+  it.remote = it.src; it.blob = got.blob; it.src = URL.createObjectURL(got.blob); it.size = got.blob.size;
+  const dm = await imgDims(it.src);
+  if (!dm) { URL.revokeObjectURL(it.src); return null; }
+  it.w = dm.w; it.h = dm.h;
   return it;
 }
 
@@ -395,7 +457,7 @@ async function probeMet(id) {
   const src = URL.createObjectURL(got.blob);
   const d = await imgDims(src);
   if (!d) { URL.revokeObjectURL(src); return null; }
-  return { svc: 'met', id: String(id), src, blob: got.blob, full: j.primaryImage || j.primaryImageSmall, w: d.w, h: d.h, ext: 'jpg', type: 'image',
+  return { svc: 'met', id: String(id), src, remote: j.primaryImageSmall, blob: got.blob, full: j.primaryImage || j.primaryImageSmall, w: d.w, h: d.h, ext: 'jpg', type: 'image',
     title, link: j.objectURL || `https://www.metmuseum.org/art/collection/search/${id}`, direct: j.primaryImage || j.primaryImageSmall };
 }
 
@@ -411,7 +473,7 @@ function start(add) {
 function stop() { running = false; runId++; target = stats.shown; pendingClassify = 0; renderControls(); setStatus(''); }
 function pump() {
   if (!running) return;
-  const conc = { wikimedia: 2, met: Math.min(curConc(), 6) }[S.svc] || curConc();
+  const conc = { wikimedia: 2, flickr: 3, met: Math.min(curConc(), 6) }[S.svc] || curConc();
   while (active < conc && needMore()) loop(runId);
   if (active === 0 && pendingClassify === 0 && !needMore()) { running = false; renderControls(); setStatus(''); setTimeout(checkInfinite, 300); }
 }
@@ -432,12 +494,14 @@ async function loop(myRun) {
         await sleep(Math.min(wait, 1000) + Math.random() * 200); continue;
       }
       if (statusMsg.startsWith('Site asked')) setStatus('');
-      let id = svc === 'wikimedia' ? null : newId(svc, svc === 'imgur' ? pickImgurLen() : 0);
-      if (svc !== 'wikimedia' && !id) { setStatus('You have checked almost every old code. Switch Imgur years to include newer ones.'); stop(); break; }
+      const listed = svc === 'wikimedia' || svc === 'flickr';  // these hand us real items instead of guessed codes
+      let id = listed ? null : newId(svc, svc === 'imgur' ? pickImgurLen() : 0);
+      if (!listed && !id) { setStatus('You have checked almost every old code. Switch Imgur years to include newer ones.'); stop(); break; }
       stats.checked++;
       let res;
       try {
         if (svc === 'wikimedia') { res = await probeWikimedia(); if (res) id = res.id; }
+        else if (svc === 'flickr') { res = await probeFlickr(); if (res) id = res.id; }
         else res = svc === 'imgur' ? await probeImgur(id) : await probeMet(id);
         if (res && !res.blob) res = null;  // can't be checked, so never shown
       }
@@ -458,7 +522,7 @@ async function loop(myRun) {
   } finally { active--; pump(); }
 }
 function passesBasic(it) {
-  if (it.svc !== 'imgur' && it.svc !== 'wikimedia') return true;
+  if (it.svc !== 'imgur' && it.svc !== 'wikimedia' && it.svc !== 'flickr') return true;
   if (S.kind === 'still' && it.type === 'gif') return false;
   if (S.kind === 'gif' && it.type !== 'gif') return false;
   if (S.minSide && Math.min(it.w, it.h) < S.minSide) return false;
@@ -516,7 +580,7 @@ function makeTile(it) {
   if (it.date) badges.push(`<span class="b" title="Uploaded ${new Date(it.date).toLocaleDateString()}">${new Date(it.date).getFullYear()}</span>`);
   if (it.type === 'gif') badges.push('<span class="b">GIF</span>');
   if (it.type === 'video') badges.push(`<span class="b">▶ ${fmtDur(it.duration)}</span>`);
-  if ((it.svc === 'imgur' || it.svc === 'wikimedia') && it.w) badges.push(`<span class="b">${it.w}×${it.h}</span>`);
+  if ((it.svc === 'imgur' || it.svc === 'wikimedia' || it.svc === 'flickr') && it.w) badges.push(`<span class="b">${it.w}×${it.h}</span>`);
   let media;
   if (it.type === 'video') media = it.thumb ? `<img loading="lazy" src="${it.thumb}" alt="">` : `<video src="${it.video}#t=0.5" muted preload="metadata"></video>`;
   else media = `<img loading="lazy" src="${it.src || it.direct}" alt="">`;
@@ -597,7 +661,7 @@ function renderControls() {
   $('#clear').style.display = favMode ? 'none' : '';
 }
 function renderHist() {
-  $('#histInfo').textContent = `Remembered: ${seen.imgur.size.toLocaleString()} Imgur, ${seen.wikimedia.size.toLocaleString()} Wikimedia, ${seen.met.size.toLocaleString()} Met · ${favs.length} favorites`;
+  $('#histInfo').textContent = `Remembered: ${seen.imgur.size.toLocaleString()} Imgur, ${seen.wikimedia.size.toLocaleString()} Wikimedia, ${seen.met.size.toLocaleString()} Met, ${seen.flickr.size.toLocaleString()} Flickr · ${favs.length} favorites`;
 }
 
 // ---------- Safety filter (two models, runs in a background worker) ----------
