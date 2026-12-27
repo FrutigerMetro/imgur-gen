@@ -416,7 +416,9 @@ async function fetchFlickr() {
   let d;
   try { d = await jsonp('https://api.flickr.com/services/feeds/photos_public.gne?format=json&lang=en-us' + (tag ? '&tags=' + encodeURIComponent(tag) : '')); }
   catch { await sleep(2000); return; }
-  for (const item of (d && d.items) || []) {
+  // Only a few random photos per request, so one topic (or one event) can't fill the whole page.
+  const items = ((d && d.items) || []).sort(() => Math.random() - 0.5).slice(0, 4);
+  for (const item of items) {
     const m = item.media && item.media.m, id = (String(item.link).match(/\/(\d+)\/?$/) || [])[1];
     if (!m || !id || !/^https:\/\/live\.staticflickr\.com\//.test(m)) continue;
     const taken = new Date(item.date_taken);
@@ -424,7 +426,6 @@ async function fetchFlickr() {
       ext: 'jpg', type: 'image', title: item.title || '', tags: item.tags || '', link: item.link,
       date: !isNaN(taken) && taken.getFullYear() >= 1990 && taken <= new Date() ? taken.toISOString() : null });
   }
-  flickrBuf.sort(() => Math.random() - 0.5);
 }
 async function probeFlickr() {
   if (!flickrBuf.length) { flickrFill = flickrFill || fetchFlickr().finally(() => { flickrFill = null; }); await flickrFill; }
@@ -577,7 +578,7 @@ function makeTile(it) {
   if (it.w && it.h) el.style.aspectRatio = `1 / ${ratioOf(it)}`;
   el.dataset.key = favKey(it);
   const badges = [];
-  if (it.date) badges.push(`<span class="b" title="Uploaded ${new Date(it.date).toLocaleDateString()}">${new Date(it.date).getFullYear()}</span>`);
+  if (it.date) badges.push(`<span class="b" title="${it.svc === 'flickr' ? 'Taken' : 'Uploaded'} ${new Date(it.date).toLocaleDateString()}">${new Date(it.date).getFullYear()}</span>`);
   if (it.type === 'gif') badges.push('<span class="b">GIF</span>');
   if (it.type === 'video') badges.push(`<span class="b">▶ ${fmtDur(it.duration)}</span>`);
   if ((it.svc === 'imgur' || it.svc === 'wikimedia' || it.svc === 'flickr') && it.w) badges.push(`<span class="b">${it.w}×${it.h}</span>`);
@@ -870,7 +871,7 @@ async function openLb(i) {
     const img = document.createElement('img'); img.src = it.full || it.src || it.direct; box.appendChild(img);
   }
   const rk = it.risk;
-  $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.date ? ` · uploaded ${new Date(it.date).toLocaleDateString()}` : '') + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') +
+  $('#lbTitle').textContent = `${i + 1} / ${items.length} · ${it.svc} · ${it.id}` + (it.date ? ` · ${it.svc === 'flickr' ? 'taken' : 'uploaded'} ${new Date(it.date).toLocaleDateString()}` : '') + (it.w ? ` · ${it.w}×${it.h}` : '') + (it.size ? ` · ${fmtSize(it.size)}` : '') +
     (rk ? ` · risk: nsfw ${Math.round(rk.nsfw * 100)}% / nudity ${Math.round(rk.nude * 100)}% / gore ${Math.round(rk.gore * 100)}%` : '') + (it.title ? ` · ${it.title}` : '');
   syncLbFav();
   $('#lb').classList.add('open');
