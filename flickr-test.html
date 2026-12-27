@@ -1,0 +1,35 @@
+<!DOCTYPE html><html><body><h1>flickr test</h1><pre id="out">running…</pre>
+<script>
+const out = {};
+const show = () => document.getElementById('out').textContent = JSON.stringify(out, null, 1);
+function jsonp(url, ms = 15000) {
+  return new Promise((res, rej) => {
+    const cb = 'cb' + Math.random().toString(36).slice(2);
+    const s = document.createElement('script');
+    const t = setTimeout(() => { delete window[cb]; s.remove(); rej(new Error('timeout')); }, ms);
+    window[cb] = d => { clearTimeout(t); delete window[cb]; s.remove(); res(d); };
+    s.onerror = () => { clearTimeout(t); rej(new Error('script error')); };
+    s.src = url + '&jsoncallback=' + cb; document.head.appendChild(s);
+  });
+}
+(async () => {
+  for (const [k, q] of [['recent', ''], ['tag2009', '&tags=2009'], ['tagdog', '&tags=dog']]) {
+    const t0 = performance.now();
+    try {
+      const d = await jsonp('https://api.flickr.com/services/feeds/photos_public.gne?format=json' + q);
+      out[k] = { ms: Math.round(performance.now() - t0), n: d.items.length,
+        sample: d.items.slice(0, 3).map(i => ({ m: i.media.m, taken: i.date_taken, pub: i.published })) };
+      if (!out.firstImg) out.firstImg = d.items[0].media.m;
+    } catch (e) { out[k] = 'ERR ' + e.message; }
+    show();
+  }
+  if (out.firstImg) {
+    for (const [k, u] of [['m', out.firstImg], ['b', out.firstImg.replace('_m.', '_b.')], ['z', out.firstImg.replace('_m.', '_z.')]]) {
+      try { const r = await fetch(u); const b = await r.blob(); out['fetch_' + k] = [r.status, b.type, b.size, r.headers.get('access-control-allow-origin')]; }
+      catch (e) { out['fetch_' + k] = 'ERR ' + e.message; }
+      show();
+    }
+  }
+  out.done = true; show();
+})();
+</script></body></html>
